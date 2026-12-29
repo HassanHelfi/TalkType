@@ -7,7 +7,6 @@
   const workspacePage = window === window.top &&
     location.origin === "https://docs.google.com" &&
     /^\/(?:document|spreadsheets)\/(?:u\/\d+\/)?d\/[^/]+/.test(location.pathname);
-  const sheetsPage = workspacePage && location.pathname.startsWith("/spreadsheets/");
   const doubleTapMs = 350;
   const clickMs = 300;
   let workspaceChild = false;
@@ -198,12 +197,10 @@
   function finishLocally(key, message) {
     if (target?.key !== key) return;
     if (hold?.key === key) hold = null;
-    const { pending, copyMode } = target;
+    const { copyMode } = target;
     target = null;
     stopTap = null;
-    if (pending) {
-      showPanel(pending, "این متن در فیلد درج نشد. کپی کن و هر جا خواستی بچسبان.");
-    } else if (copyMode && !panelText.value.trim()) {
+    if (copyMode && !panelText.value.trim()) {
       panel.hidden = true;
     }
     if (panel) {
@@ -585,11 +582,10 @@
   function capture(key) {
     const element = editingTarget();
     const session = { key, element, text: "", committed: "" };
-    // Ordinary inputs in Docs and Sheets, and comments in Docs, accept live text like any other page.
-    if (workspacePage && !(canDictate(element) && (isTextField(element) || !sheetsPage))) {
+    if (workspacePage) {
       if (!iconHost) makeIcon();
-      target = { ...session, copyMode: true, workspace: true };
-      showPanel("", "متن در پایان ضبط در سند درج می‌شود.");
+      target = { ...session, copyMode: true };
+      showPanel("", "متن را کپی کن و در سند یا سلول بچسبان.");
       return true;
     }
     if (isTextField(element) && !element.readOnly && !element.matches(":disabled")) {
@@ -722,6 +718,15 @@
     const replaceFrom = start + sharedPrefix(session.text, dictated);
     const replacement = dictated.slice(replaceFrom - start);
     const expected = value.slice(0, replaceFrom) + replacement + value.slice(end);
+    const previousText = normalizedEditorText(value);
+    function restoreSelection() {
+      const current = selectionOffsets(element, selection);
+      if (target === session && editingTarget() === element && offsets &&
+          normalizedEditorText(element.textContent) === previousText &&
+          current?.start === replaceFrom && current.end === end) {
+        selectOffsets(element, selection, offsets.start, offsets.end);
+      }
+    }
 
     // Replacing only the changed suffix keeps a managed editor's existing text nodes intact.
     if (offsets?.start !== replaceFrom || offsets.end !== end) {
@@ -731,16 +736,27 @@
       const selected = selectionOffsets(element, selection);
       if (target !== session || editingTarget() !== element ||
           normalizedEditorText(element.textContent) !== normalizedEditorText(value) ||
-          selected?.start !== replaceFrom || selected.end !== end) return false;
+          selected?.start !== replaceFrom || selected.end !== end) {
+        restoreSelection();
+        return false;
+      }
     }
 
     const range = selection.getRangeAt(0).cloneRange();
     if (!nativeEdit(replacement) && element.textContent === value) {
       fallbackEditable(element, selection, range, replacement);
     }
-    await new Promise(resolve => setTimeout(resolve, 0));
-    if (target !== session ||
-        normalizedEditorText(element.textContent) !== normalizedEditorText(expected)) return false;
+    const expectedText = normalizedEditorText(expected);
+    // Controlled editors may apply their DOM update on a later task.
+    for (const delay of [0, 16, 32]) {
+      await new Promise(resolve => setTimeout(resolve, delay));
+      if (target !== session || editingTarget() !== element) return false;
+      if (normalizedEditorText(element.textContent) === expectedText) break;
+    }
+    if (normalizedEditorText(element.textContent) !== expectedText) {
+      restoreSelection();
+      return false;
+    }
 
     session.text = text;
     session.end = start + dictated.length;
@@ -774,16 +790,7 @@
   async function preview(session, text) {
     session.pending = text;
     if (!session.copyMode && session.continuous && session.element.isConnected && !fieldFocused(session)) return;
-    if (await apply(session, text)) {
-      session.pending = null;
-    } else if (target === session) {
-      // The field no longer matches. Keep recording and collect the whole text in the panel.
-      session.copyMode = true;
-      session.pending = null;
-      session.text = text;
-      showPanel(text, "فیلد تغییر کرد. متن کامل دیکته اینجا جمع می‌شود.");
-      refreshIcon();
-    }
+    if (await apply(session, text)) session.pending = null;
   }
 
   function resumeField() {
@@ -797,26 +804,6 @@
     });
   }
 
-  function workspaceEditor() {
-    if (!sheetsPage) {
-      const frame = document.querySelector("iframe.docs-texteventtarget-iframe");
-      return frame?.contentDocument?.querySelector("[contenteditable=true]");
-    }
-    const element = editingTarget();
-    return element?.isContentEditable ? element : document.querySelector("#waffle-rich-text-editor");
-  }
-
-  // Docs and Sheets draw their own content, so text can only enter through their paste handler.
-  function insertIntoWorkspace(text) {
-    const editor = workspaceEditor();
-    if (!editor) return false;
-    const clipboardData = new DataTransfer();
-    clipboardData.setData("text/plain", sheetsPage ? text.replace(/[\r\n]+/g, " ") : text);
-    return !editor.dispatchEvent(new ClipboardEvent("paste", {
-      clipboardData, bubbles: true, cancelable: true, composed: true,
-    }));
-  }
-
   async function finish(session, message) {
     const { text } = message;
     session.pending = text;
@@ -828,12 +815,9 @@
 
     let status = text ? "متن نهایی شد." : "گفتاری تشخیص داده نشد.";
     if (!accepted) {
-      status = text ? "متن در پنل کپی آماده است." : "فیلد یا محل نشانگر تغییر کرده است.";
+      status = "متن نهایی در این فیلد درج نشد.";
     } else if (session.copyMode && text) {
-      const inserted = session.workspace && insertIntoWorkspace(text);
-      panelHelp.textContent = inserted ? "متن به سند فرستاده شد. اگر درج نشده، آن را کپی کن."
-        : "متن را کپی کن و هر جا خواستی بچسبان.";
-      status = inserted ? "متن به سند فرستاده شد." : "متن در پنل کپی آماده است.";
+      status = "متن برای کپی آماده است.";
     }
     finishLocally(message.key, status);
     if (accepted && !session.copyMode && message.advance && settings.advanceAfterDictation && settings.enabled &&
