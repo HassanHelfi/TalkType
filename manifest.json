@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "TalkType",
+  "description": "دیکتهٔ فارسی زنده و آفلاین با یک کلید یا کلیک.",
+  "version": "0.8.0",
+  "minimum_chrome_version": "119",
+  "permissions": [
+    "scripting",
+    "storage",
+    "offscreen"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "TalkType",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "assets/mic-off-16.png",
+      "32": "assets/mic-off-32.png"
+    }
+  },
+  "icons": {
+    "48": "assets/mic-48.png",
+    "128": "assets/mic-128.png"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; connect-src 'self' https://raw.githubusercontent.com;"
+  }
+}

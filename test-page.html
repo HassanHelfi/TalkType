@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>تست TalkType</title>
+<style>
+  :root { color-scheme: light dark; font: 16px/1.7 system-ui; }
+  main { max-width: 35rem; margin: 4rem auto; padding: 0 1rem; }
+  label { display: block; margin-top: 1rem; }
+  input, textarea, [contenteditable] { display: block; box-sizing: border-box; width: 100%; padding: .6rem; border: 1px solid #888; border-radius: .35rem; font: inherit; }
+  [contenteditable] { min-height: 4rem; }
+</style>
+<main>
+  <h1>تست TalkType</h1>
+  <p>داخل ورودی اول کلیک کن. روی آیکن کنار فیلد کلیک کن و حرف بزن، و برای پایان دوباره کلیک کن. می‌توانی کلید دیکته یا آیکن را هم نگه داری و در پایان رها کنی. بعد از پایان، متن نهایی می‌شود و نشانگر در همان فیلد می‌ماند.</p>
+  <label for="text">ورودی متنی</label><input id="text" type="text">
+  <label for="notes">متن چندخطی</label><textarea id="notes" rows="3"></textarea>
+  <label id="editor-label">ویرایشگر ساده</label><div id="editor" role="textbox" aria-labelledby="editor-label" aria-multiline="true" contenteditable="true"></div>
+</main>
+</html>

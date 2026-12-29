@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<meta charset="utf-8">
+<title>TalkType</title>
+<link rel="stylesheet" href="popup.css">
+<main>
+  <header>
+    <img src="assets/mic-48.png" width="38" height="38" alt="">
+    <div><h1 lang="en" dir="ltr">TalkType</h1><p>دیکتهٔ آفلاین</p></div>
+  </header>
+  <section class="switches" aria-label="تنظیمات دیکته">
+    <label class="row"><span>فعال‌کردن دیکته</span><input id="enabled" class="switch" type="checkbox" role="switch" disabled></label>
+    <label class="row"><span>رفتن به فیلد بعدی (اختیاری)</span><input id="advance" class="switch" type="checkbox" role="switch"></label>
+  </section>
+  <section class="key-row" aria-label="کلید دیکته">
+    <div><span>کلید دیکته</span><kbd id="key"></kbd></div>
+    <div class="key-actions">
+      <button id="pick" type="button" aria-describedby="key-help">تغییر کلید</button>
+      <button id="reset" type="button">پیش‌فرض</button>
+    </div>
+    <p id="key-help" hidden></p>
+  </section>
+  <section class="modes" aria-label="روش‌های ضبط">
+    <p><b>ضبط پیوسته:</b> روی آیکن کنار فیلد کلیک کن یا کلید پیش‌فرض را دو بار سریع بزن. برای پایان، یک بار کلیک کن یا کلید را بزن.</p>
+    <p><b>ضبط کوتاه:</b> کلید یا آیکن را نگه دار و در پایان رها کن.</p>
+  </section>
+  <details id="model-settings">
+    <summary>مدل‌های زبان</summary>
+    <p>مدل‌های دلخواهت را دانلود کن. مدل‌های نصب‌شده را روشن یا خاموش کن. اگر چند زبان روشن باشند، یکی را برای دیکته انتخاب کن.</p>
+    <div id="model-list"></div>
+    <label id="dictation-language-row" hidden>زبان دیکته
+      <select id="dictation-language"><option value="">انتخاب زبان</option></select>
+    </label>
+    <p id="language-hint"></p>
+    <p id="model-status" role="status"></p>
+  </details>
+  <p id="status" role="status"></p>
+  <div id="mic-help" hidden>
+    <p>در تنظیمات TalkType در Chrome، <span lang="en" dir="ltr">Microphone</span> را روی <span lang="en" dir="ltr">Allow</span> بگذار. بعد پنجرهٔ TalkType را دوباره باز کن تا دیکته فعال شود.</p>
+    <button id="copy-settings" type="button">کپی نشانی تنظیمات میکروفون</button>
+    <input id="settings-address" aria-label="نشانی تنظیمات میکروفون در Chrome" dir="ltr" readonly hidden>
+  </div>
+</main>
+<script type="module" src="popup.js"></script>
+</html>

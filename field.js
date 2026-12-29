@@ -1,0 +1,900 @@
+(() => {
+  if (globalThis.persianDictationFieldInstalled) return;
+  globalThis.persianDictationFieldInstalled = true;
+
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
+  const workspacePage = window === window.top &&
+    location.origin === "https://docs.google.com" &&
+    /^\/(?:document|spreadsheets)\/(?:u\/\d+\/)?d\/[^/]+/.test(location.pathname);
+  const sheetsPage = workspacePage && location.pathname.startsWith("/spreadsheets/");
+  const doubleTapMs = 350;
+  const clickMs = 300;
+  let workspaceChild = false;
+  let panelHost;
+  let panel;
+  let panelHelp;
+  let panelText;
+  let copyButton;
+  let closeButton;
+  let languageBadge;
+  let chosenLanguage;
+  let languageRequest = 0;
+  let languageStale = true;
+  let target;
+  let notice;
+  let noticeTimer;
+  const textTypes = new Set(["text", "search", "tel", "url"]);
+
+  function show(text, persistent = false) {
+    clearTimeout(noticeTimer);
+    if (!iconHost) makeIcon();
+    notice.textContent = text;
+    notice.hidden = false;
+    refreshIcon();
+    if (!persistent) noticeTimer = setTimeout(() => { notice.hidden = true; }, 2600);
+  }
+
+  function isTextField(element) {
+    return element instanceof HTMLTextAreaElement ||
+      (element instanceof HTMLInputElement && textTypes.has(element.type));
+  }
+
+  const mac = /^mac/i.test(navigator.userAgentData?.platform || navigator.platform);
+  const defaults = {
+    enabled: false, holdCode: mac ? "AltRight" : "ControlRight",
+    holdLabel: mac ? "Option راست" : "Control راست", advanceAfterDictation: false,
+  };
+  const settings = { ...defaults };
+  // A latched hold keeps recording after the key or pointer is released.
+  let hold;
+  let pendingHold;
+  let stopTap;
+  let lastTap = -Infinity;
+  let latchStoppedAt = -Infinity;
+  let iconFollowsField = false;
+  let iconHost;
+  let icon;
+  let iconState = "idle";
+  let frameRequest;
+
+  function dispose() {
+    if (signal.aborted) return;
+    lifetime.abort();
+    clearTimeout(pendingHold?.timer);
+    clearTimeout(noticeTimer);
+    if (frameRequest !== undefined) cancelAnimationFrame(frameRequest);
+    hold = null;
+    pendingHold = null;
+    target = null;
+    iconHost?.remove();
+    panelHost?.remove();
+  }
+
+  function extensionAvailable() {
+    if (signal.aborted) return false;
+    if (globalThis.chrome?.runtime?.id) return true;
+    dispose();
+    return false;
+  }
+
+  function handleContextError(error) {
+    if (!extensionAvailable() || error?.message?.includes("Extension context invalidated")) {
+      dispose();
+      return true;
+    }
+    return false;
+  }
+
+  function editingTarget() {
+    let element = document.activeElement;
+    while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
+    while (element?.isContentEditable && element.parentElement?.isContentEditable) {
+      element = element.parentElement;
+    }
+    return element;
+  }
+
+  function editorSelection(element) {
+    return element.getRootNode().getSelection?.() ?? document.getSelection();
+  }
+
+  function canDictate(element) {
+    return element && (isTextField(element)
+      ? !element.readOnly && !element.matches(":disabled")
+      : element.isContentEditable);
+  }
+
+  function focusNext(element) {
+    const candidates = Array.from(element.getRootNode().querySelectorAll("input, textarea, [contenteditable]"))
+      .filter(field => canDictate(field) && (field.tabIndex >= 0 || (field.isContentEditable && !field.hasAttribute("tabindex"))) &&
+        (!field.isContentEditable || !field.parentElement?.isContentEditable) &&
+        !field.closest("[inert]") && field.getClientRects().length > 0 &&
+        getComputedStyle(field).visibility === "visible")
+      .sort((a, b) => (a.tabIndex > 0 ? a.tabIndex : Infinity) - (b.tabIndex > 0 ? b.tabIndex : Infinity));
+    const index = candidates.indexOf(element);
+    if (index >= 0) candidates[index + 1]?.focus();
+  }
+
+  async function send(command, key, details = {}) {
+    if (!extensionAvailable()) return false;
+    try {
+      return await chrome.runtime.sendMessage({ to: "background", command, key, ...details });
+    } catch (error) {
+      if (handleContextError(error)) return false;
+      throw error;
+    }
+  }
+
+  function press(source, latched = false) {
+    if (!extensionAvailable() || !settings.enabled || hold || target) return;
+    if (workspaceChild) {
+      hold = { key: "", source, relayed: true };
+      void send("workspace-key", "", { action: "start" }).then(accepted => {
+        if (!accepted && hold?.relayed) hold = null;
+      }).catch(() => { if (hold?.relayed) hold = null; });
+      return;
+    }
+    const key = crypto.getRandomValues(new Uint32Array(4)).join("-");
+    if (!capture(key)) return;
+    hold = { key, source, latched, startedAt: performance.now() };
+    target.continuous = latched;
+    iconState = "loading";
+    refreshIcon();
+    void send("start", key, { continuous: latched }).then(accepted => {
+      if (accepted === true || target?.key !== key) return;
+      finishLocally(key, accepted === "busy"
+        ? "دیکتهٔ دیگری در حال ضبط است. اول همان را متوقف کن."
+        : "دیکته آماده نیست. تنظیمات افزونه را بررسی کن.");
+    }, () => finishLocally(key, "صفحه را تازه کن و دوباره امتحان کن."));
+  }
+
+  function pressLatched(source) {
+    // An eager double click or double tap on stop must not start a new dictation.
+    if (performance.now() - latchStoppedAt > 500) press(source, true);
+  }
+
+  function latch() {
+    if (!hold || hold.latched || target?.key !== hold.key) return;
+    hold.latched = true;
+    target.continuous = true;
+    void send("latch", hold.key).catch(() => {});
+    if (iconState === "recording") showRecording();
+    refreshIcon();
+  }
+
+  function abandon() {
+    if (!hold?.latched) release(false, true);
+    refreshIcon();
+  }
+
+  function showRecording() {
+    const language = target?.language ? ` · ${target.language.label}` : "";
+    show((hold?.latched ? "در حال ضبط · برای پایان کلیک کن" : "در حال ضبط · برای پایان رها کن") + language, true);
+  }
+
+  function release(advance = settings.advanceAfterDictation, cancel = false) {
+    if (!extensionAvailable()) return;
+    if (pendingHold) {
+      clearTimeout(pendingHold.timer);
+      pendingHold = null;
+    }
+    if (!hold) return;
+    const { key, relayed, latched } = hold;
+    hold = null;
+    stopTap = null;
+    if (latched) latchStoppedAt = performance.now();
+    if (relayed) {
+      void send("workspace-key", "", { action: cancel ? "cancel" : "stop" }).catch(() => {});
+      return;
+    }
+    iconState = "processing";
+    refreshIcon();
+    void send(cancel ? "cancel" : "stop", key, { advance }).then(accepted => {
+      if (!accepted && target?.key === key) finishLocally(key, "");
+    }, () => finishLocally(key, ""));
+  }
+
+  function finishLocally(key, message) {
+    if (target?.key !== key) return;
+    if (hold?.key === key) hold = null;
+    const { pending, copyMode } = target;
+    target = null;
+    stopTap = null;
+    if (pending) {
+      showPanel(pending, "این متن در فیلد درج نشد. کپی کن و هر جا خواستی بچسبان.");
+    } else if (copyMode && !panelText.value.trim()) {
+      panel.hidden = true;
+    }
+    if (panel) {
+      copyButton.disabled = !panelText.value.trim();
+      closeButton.disabled = false;
+    }
+    iconState = "idle";
+    refreshIcon();
+    if (message) show(message);
+    else if (notice) notice.hidden = true;
+  }
+
+  function consume(event) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
+  function anotherModifier(event) {
+    return (event.altKey && !event.code.startsWith("Alt")) ||
+      (event.ctrlKey && !event.code.startsWith("Control")) ||
+      (event.shiftKey && !event.code.startsWith("Shift")) ||
+      (event.metaKey && !event.code.startsWith("Meta"));
+  }
+
+  function isModifier(code) {
+    return code === "AltRight" || code === "ControlRight";
+  }
+
+  window.addEventListener("keydown", event => {
+    if (!event.isTrusted || !extensionAvailable() || !settings.enabled) return;
+    if (event.code !== settings.holdCode) {
+      lastTap = -Infinity;
+      stopTap = null;
+    }
+    if (event.code === "Escape" && (hold || pendingHold)) {
+      consume(event);
+      release(false, true);
+      return;
+    }
+    if (event.code === "Escape" && workspaceChild) {
+      void send("workspace-key", "", { action: "escape" }).catch(() => {});
+      return;
+    }
+    if (hold?.latched) {
+      if (event.code !== settings.holdCode || event.isComposing || anotherModifier(event)) return;
+      if (isModifier(event.code)) {
+        // Stop on release, so shortcuts that use this modifier still work while recording.
+        if (!event.repeat) stopTap = event.code;
+      } else {
+        consume(event);
+        if (!event.repeat) release();
+      }
+      return;
+    }
+    const source = hold?.source ?? pendingHold?.source;
+    if (isModifier(source) && event.code !== source) {
+      release(false, true);
+      return;
+    }
+    const element = editingTarget();
+    if (event.isComposing || event.code !== settings.holdCode ||
+        (!workspacePage && !workspaceChild && !canDictate(element))) return;
+    if (!hold && anotherModifier(event)) return;
+
+    if (!isModifier(event.code)) {
+      consume(event);
+      if (!event.repeat) press(event.code);
+      return;
+    }
+    if (event.repeat || hold || pendingHold) return;
+    // A quick modifier press is often the beginning of a browser or OS shortcut.
+    const modifier = event.code;
+    if (!workspaceChild && event.timeStamp - lastTap <= doubleTapMs) {
+      lastTap = -Infinity;
+      pressLatched(modifier);
+      return;
+    }
+    const timer = setTimeout(() => {
+      pendingHold = null;
+      if (workspacePage || workspaceChild || editingTarget() === element) press(modifier);
+    }, 160);
+    pendingHold = { source: modifier, timer };
+  }, { capture: true, signal });
+  window.addEventListener("keyup", event => {
+    if (!event.isTrusted || !extensionAvailable()) return;
+    if (hold?.latched) {
+      if (stopTap === event.code) release();
+      return;
+    }
+    if (pendingHold?.source === event.code) {
+      clearTimeout(pendingHold.timer);
+      pendingHold = null;
+      const double = event.timeStamp - lastTap <= doubleTapMs;
+      lastTap = double ? -Infinity : event.timeStamp;
+      if (workspaceChild) {
+        void send("workspace-key", "", { action: double ? "double-tap" : "tap" }).catch(() => {});
+      }
+      return;
+    }
+    if (hold?.source !== event.code) return;
+    if (!isModifier(event.code)) consume(event);
+    release();
+  }, { capture: true, signal });
+  window.addEventListener("blur", abandon, { signal });
+  window.addEventListener("focus", resumeField, { signal });
+  window.addEventListener("pagehide", () => {
+    if (target) release(false, true);
+  }, { signal });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) abandon();
+    else resumeField();
+  }, { signal });
+  document.addEventListener("focusin", resumeField, { signal });
+  document.addEventListener("focusout", () => {
+    queueMicrotask(() => {
+      if (target && !target.copyMode && editingTarget() !== target.element) abandon();
+      refreshIcon();
+    });
+  }, { signal });
+  function followField() {
+    if (iconFollowsField) refreshIcon();
+  }
+  window.addEventListener("scroll", followField, { capture: true, passive: true, signal });
+  window.addEventListener("resize", followField, { passive: true, signal });
+
+  async function readLanguage() {
+    const request = ++languageRequest;
+    if (!settings.enabled) return;
+    const language = await send("current-language", "").catch(() => null);
+    if (request !== languageRequest || !extensionAvailable()) return;
+    chosenLanguage = language;
+    refreshIcon();
+  }
+
+  function showLanguage(label) {
+    const language = target?.language ?? chosenLanguage;
+    if (languageStale) {
+      languageStale = false;
+      void readLanguage();
+    }
+    languageBadge.hidden = !language;
+    languageBadge.textContent = language?.code.toUpperCase() ?? "";
+    icon.title = language ? `${label} · ${language.label}` : `${label} · زبان دیکته انتخاب نشده`;
+    icon.setAttribute("aria-label", `TalkType · ${icon.title}`);
+  }
+
+  function makeIcon() {
+    iconHost = document.createElement("span");
+    iconHost.setAttribute("data-talktype-icon", "");
+    iconHost.style.cssText = "all:initial;position:fixed;z-index:2147483646;display:none";
+    const shadow = iconHost.attachShadow({ mode: "open" });
+    shadow.adoptedStyleSheets = [makeStyle()];
+    icon = document.createElement("button");
+    icon.type = "button";
+    icon.tabIndex = -1;
+    icon.setAttribute("aria-label", "TalkType · دیکته");
+    icon.append(document.createElement("i"));
+    icon.addEventListener("pointerdown", event => {
+      if (!event.isTrusted || !extensionAvailable() || event.button !== 0) return;
+      consume(event);
+      if (hold?.latched) {
+        // The second half of a double click must not undo the first.
+        if (performance.now() - hold.startedAt > 400) release();
+        return;
+      }
+      if (performance.now() - latchStoppedAt <= 500) return;
+      icon.setPointerCapture(event.pointerId);
+      press("pointer");
+    }, { signal });
+    icon.addEventListener("pointerup", event => {
+      if (!event.isTrusted || !extensionAvailable() || hold?.source !== "pointer" || hold.latched) return;
+      consume(event);
+      if (performance.now() - hold.startedAt < clickMs) latch();
+      else release();
+    }, { signal });
+    for (const type of ["pointercancel", "lostpointercapture"]) {
+      icon.addEventListener(type, () => {
+        if (hold?.source === "pointer" && !hold.latched) release(false, true);
+      }, { signal });
+    }
+    notice = document.createElement("span");
+    notice.setAttribute("role", "status");
+    notice.lang = "fa";
+    notice.hidden = true;
+    languageBadge = document.createElement("span");
+    languageBadge.className = "language-badge";
+    languageBadge.hidden = true;
+    languageBadge.setAttribute("aria-hidden", "true");
+    shadow.append(icon, languageBadge, notice);
+    document.documentElement.append(iconHost);
+  }
+
+  function makeStyle() {
+    const style = new CSSStyleSheet();
+    style.replaceSync(`
+      button { appearance:none;box-sizing:border-box;cursor:pointer;width:25px;height:25px;
+        padding:0;border:1px solid rgb(2 181 212);border-radius:8px;color:#052b38;background:rgb(2 181 212);
+        box-shadow:0 1px 5px #06324328;display:grid;place-items:center;touch-action:none }
+      button:hover { background:#77dfec }
+      [role=status] { position:absolute;bottom:calc(100% + 6px);right:0;display:block;
+        box-sizing:border-box;width:max-content;max-width:min(210px,85vw);padding:4px 8px;
+        border-radius:6px;color:#fff;background:#182537;text-align:right;direction:rtl;
+        pointer-events:none;font:11px/1.5 system-ui,sans-serif;box-shadow:0 2px 6px #0002 }
+      [role=status][hidden] { display:none }
+      .language-badge { position:absolute;bottom:-4px;right:-5px;padding:0 3px;border-radius:4px;
+        border:1px solid #fff;background:#12333c;color:#fff;pointer-events:none;
+        font:600 8px/1.35 system-ui,sans-serif;direction:ltr }
+      .language-badge[hidden] { display:none }
+      .copy-panel { width:min(290px,calc(100vw - 32px));
+        box-sizing:border-box;padding:10px;border:1px solid #d5e6e9;border-radius:11px;background:#fff;color:#12333c;
+        box-shadow:0 6px 24px #102f3c30;direction:rtl;font:13px/1.5 system-ui,sans-serif }
+      .copy-panel[hidden] { display:none }
+      .copy-panel p { margin:0 0 7px;font-size:11px;color:#46636b }
+      .copy-panel textarea { box-sizing:border-box;width:100%;margin:0 0 6px;padding:7px;
+        min-height:68px;resize:vertical;border:1px solid #d5e6e9;border-radius:6px;color:#12333c;background:#f6fafb;font:inherit }
+      .copy-actions { display:flex;gap:6px }
+      .copy-actions button { width:auto;height:auto;padding:3px 8px;display:inline-block;
+        font:inherit;box-shadow:none }
+      .copy-actions button:disabled { opacity:.45;cursor:default }
+      button[data-state=recording] { color:#fff;background:#a92449;border-color:#a92449 }
+      button[data-state=loading],button[data-state=processing] { color:#fff;background:#106579 }
+      i { position:relative;display:block;width:8px;height:8px;border:1.5px solid currentColor;
+        border-top:0;border-radius:0 0 6px 6px;margin-top:3px }
+      i::before { content:"";position:absolute;top:-4px;left:2px;width:4px;height:9px;
+        border-radius:3px;background:currentColor }
+      i::after { content:"";position:absolute;bottom:-4px;left:2px;width:4px;height:1.5px;background:currentColor }
+    `);
+    return style;
+  }
+
+  function makeCopyPanel() {
+    panelHost = document.createElement("span");
+    panelHost.style.cssText = "all:initial;position:fixed;z-index:2147483646;bottom:76px;right:16px";
+    const shadow = panelHost.attachShadow({ mode: "open" });
+    shadow.adoptedStyleSheets = [makeStyle()];
+    panel = document.createElement("section");
+    panel.className = "copy-panel";
+    panel.hidden = true;
+    panel.setAttribute("aria-label", "متن دیکته برای کپی");
+    panelHelp = document.createElement("p");
+    panelText = document.createElement("textarea");
+    panelText.readOnly = true;
+    panelText.dir = "auto";
+    panelText.rows = 3;
+    panelText.setAttribute("aria-label", "متن دیکته");
+    copyButton = document.createElement("button");
+    copyButton.type = "button";
+    copyButton.textContent = "کپی";
+    copyButton.disabled = true;
+    closeButton = document.createElement("button");
+    closeButton.type = "button";
+    closeButton.textContent = "بستن";
+    const actions = document.createElement("div");
+    actions.className = "copy-actions";
+    for (const button of [copyButton, closeButton]) {
+      button.addEventListener("pointerdown", event => event.preventDefault(), { signal });
+      actions.append(button);
+    }
+    copyButton.addEventListener("click", async event => {
+      if (!event.isTrusted || !panelText.value.trim()) return;
+      try {
+        await navigator.clipboard.writeText(panelText.value);
+        show("کپی شد");
+      } catch {
+        panelText.focus();
+        panelText.select();
+        show("متن انتخاب شد. کلید کپی را بزن.");
+      }
+    }, { signal });
+    closeButton.addEventListener("click", () => { panel.hidden = true; }, { signal });
+    panel.append(panelHelp, panelText, actions);
+    shadow.append(panel);
+    document.documentElement.append(panelHost);
+  }
+
+  function showPanel(text, help) {
+    if (!panel) makeCopyPanel();
+    panelHelp.textContent = help;
+    panelText.value = text;
+    panelText.scrollTop = panelText.scrollHeight;
+    copyButton.disabled = closeButton.disabled = Boolean(target);
+    panel.hidden = false;
+  }
+
+  function refreshIcon() {
+    if (!extensionAvailable() || frameRequest !== undefined) return;
+    frameRequest = requestAnimationFrame(() => {
+      frameRequest = undefined;
+      if (!extensionAvailable()) return;
+      if (workspacePage || workspaceChild) {
+        if (settings.enabled && workspacePage) {
+          if (!iconHost) makeIcon();
+          iconHost.style.display = "block";
+          iconHost.style.bottom = "16px";
+          iconHost.style.right = "16px";
+          icon.dataset.state = iconState;
+          showLanguage(iconLabel());
+        } else if (iconHost) {
+          iconHost.style.display = "none";
+        }
+        return;
+      }
+      const recording = target && (hold?.latched || target.copyMode);
+      const element = recording ? target.element : editingTarget();
+      iconFollowsField = settings.enabled && canDictate(element);
+      const bounds = iconFollowsField && !(recording && (target.copyMode || !element.isConnected))
+        ? element.getBoundingClientRect() : null;
+      if (!bounds || bounds.width < 40 || bounds.height < 20 || bounds.bottom < 0 ||
+          bounds.top >= innerHeight || bounds.right < 0 || bounds.left >= innerWidth) {
+        // The stop button stays reachable for as long as the microphone is on.
+        if (recording) pinIcon();
+        else if (iconHost) iconHost.style.display = "none";
+        return;
+      }
+      if (!iconHost) makeIcon();
+      iconHost.style.right = iconHost.style.bottom = "";
+      const rtl = getComputedStyle(element).direction === "rtl";
+      const preferredX = rtl ? bounds.left + 3 : bounds.right - 28;
+      iconHost.style.left = `${Math.max(0, Math.min(preferredX, innerWidth - 25))}px`;
+      iconHost.style.top = `${Math.max(0, Math.min(bounds.top + (bounds.height - 25) / 2, innerHeight - 25))}px`;
+      iconHost.style.display = "block";
+      notice.style.bottom = bounds.top < 37 ? "auto" : "";
+      notice.style.top = bounds.top < 37 ? "calc(100% + 6px)" : "";
+      notice.style.right = preferredX < 200 ? "auto" : "";
+      notice.style.left = preferredX < 200 ? "0" : "";
+      icon.dataset.state = iconState;
+      languageBadge.style.right = preferredX > innerWidth - 30 ? "0" : "";
+      showLanguage(iconLabel());
+    });
+  }
+
+  function pinIcon() {
+    if (!iconHost) makeIcon();
+    iconHost.style.left = iconHost.style.top = "";
+    iconHost.style.right = iconHost.style.bottom = "16px";
+    iconHost.style.display = "block";
+    notice.style.top = notice.style.bottom = notice.style.left = notice.style.right = "";
+    languageBadge.style.right = "";
+    icon.dataset.state = iconState;
+    showLanguage(iconLabel());
+  }
+
+  function iconLabel() {
+    if (iconState === "recording") return hold?.latched ? "در حال ضبط، برای پایان کلیک کن" : "در حال ضبط";
+    return `برای دیکته کلیک کن یا ${settings.holdLabel} را نگه دار`;
+  }
+
+  async function readSettings() {
+    if (!extensionAvailable()) return;
+    try {
+      const saved = await chrome.storage.local.get(Object.keys(settings));
+      if (!extensionAvailable()) return;
+      Object.assign(settings, saved);
+      refreshIcon();
+    } catch (error) {
+      if (!handleContextError(error)) console.warn("TalkType could not read settings:", error);
+    }
+  }
+
+  void readSettings();
+  if (window !== window.top && Array.from(location.ancestorOrigins).includes("https://docs.google.com")) {
+    void send("workspace-context", "").then(value => {
+      workspaceChild = value === true;
+      refreshIcon();
+    }).catch(() => {});
+  }
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || !extensionAvailable()) return;
+    for (const name of Object.keys(settings)) {
+      if (name in changes) settings[name] = changes[name].newValue ?? defaults[name];
+    }
+    if (!settings.enabled) release(false, true);
+    if (changes.enabled || changes.disabledLanguages || changes.dictationLanguage || changes.modelRevision) {
+      languageStale = true;
+    }
+    refreshIcon();
+  });
+
+  function capture(key) {
+    const element = editingTarget();
+    const session = { key, element, text: "", committed: "" };
+    // Ordinary inputs in Docs and Sheets, and comments in Docs, accept live text like any other page.
+    if (workspacePage && !(canDictate(element) && (isTextField(element) || !sheetsPage))) {
+      if (!iconHost) makeIcon();
+      target = { ...session, copyMode: true, workspace: true };
+      showPanel("", "متن در پایان ضبط در سند درج می‌شود.");
+      return true;
+    }
+    if (isTextField(element) && !element.readOnly && !element.matches(":disabled")) {
+      const { selectionStart: start, selectionEnd: end, value } = element;
+      target = { ...session, start, end, value, originalText: value.slice(start, end) };
+      return true;
+    }
+
+    if (element?.isContentEditable) {
+      const selection = editorSelection(element);
+      const offsets = selectionOffsets(element, selection);
+      if (offsets) {
+        const { start, end } = offsets;
+        const value = element.textContent;
+        target = { ...session, rich: true, start, end, value, originalText: value.slice(start, end) };
+        return true;
+      }
+    }
+    target = null;
+    show("اول داخل یک فیلد متنی کلیک کن.");
+    return false;
+  }
+
+  function fireInput(element, text) {
+    element.dispatchEvent(new InputEvent("input", {
+      bubbles: true, composed: true, inputType: text ? "insertText" : "deleteContentBackward",
+      data: text || null,
+    }));
+  }
+
+  function applyTextField(session, text) {
+    const { element, start, end, value, originalText } = session;
+    if (!isTextField(element) || element.readOnly || element.matches(":disabled") || element.value !== value) return false;
+    // A continuous dictation may lose the caret while the user is elsewhere; the text itself must be unchanged.
+    if (!session.continuous && (element.selectionEnd !== end ||
+        element.selectionStart !== (session.text ? end : start))) return false;
+
+    if (element instanceof HTMLInputElement) text = text.replace(/[\r\n]+/g, " ");
+    if (element.maxLength >= 0) text = text.slice(0, Math.max(0, element.maxLength - value.length + end - start));
+    if (text === session.text) return true;
+
+    const dictated = text || originalText;
+    const replaceFrom = start + sharedPrefix(session.text, dictated);
+    const replacement = dictated.slice(replaceFrom - start);
+    const expected = value.slice(0, replaceFrom) + replacement + value.slice(end);
+    element.setSelectionRange(replaceFrom, end);
+    if (!nativeEdit(replacement) && element.value === value) {
+      element.setRangeText(replacement, replaceFrom, end, "end");
+      fireInput(element, replacement);
+    }
+
+    if (element.value !== expected) return false;
+    session.text = text;
+    session.end = start + dictated.length;
+    session.value = element.value;
+    if (!text) element.setSelectionRange(start, session.end);
+    return true;
+  }
+
+  function sharedPrefix(before, after) {
+    const limit = Math.min(before.length, after.length);
+    let length = 0;
+    while (length < limit && before[length] === after[length]) length++;
+    // Never split a surrogate pair.
+    return /[\uD800-\uDBFF]/.test(before[length - 1] ?? "") ? length - 1 : length;
+  }
+
+  function nativeEdit(text) {
+    return document.execCommand(text ? "insertText" : "delete", false, text);
+  }
+
+  function selectionOffsets(element, selection) {
+    if (!selection || selection.rangeCount !== 1) return null;
+    const { startContainer, startOffset, endContainer, endOffset } = selection.getRangeAt(0);
+    if (!element.contains(startContainer) || !element.contains(endContainer)) return null;
+    const prefix = document.createRange();
+    prefix.selectNodeContents(element);
+    prefix.setEnd(startContainer, startOffset);
+    const start = prefix.toString().length;
+    prefix.setEnd(endContainer, endOffset);
+    return { start, end: prefix.toString().length };
+  }
+
+  function textPosition(element, offset) {
+    const nodes = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+      if (offset <= node.length) return [node, offset];
+      offset -= node.length;
+    }
+    return [element, element.childNodes.length];
+  }
+
+  function selectOffsets(element, selection, start, end) {
+    const range = document.createRange();
+    range.setStart(...textPosition(element, start));
+    range.setEnd(...textPosition(element, end));
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return range;
+  }
+
+  function normalizedEditorText(text) {
+    return text.replaceAll(" ", " ");
+  }
+
+  function fallbackEditable(element, selection, range, replacement) {
+    range.deleteContents();
+    if (replacement) {
+      const node = document.createTextNode(replacement);
+      range.insertNode(node);
+      range.setStartAfter(node);
+    }
+    range.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    fireInput(element, replacement);
+  }
+
+  async function applyEditor(session, text) {
+    const { element, start, end, value, originalText } = session;
+    const selection = editorSelection(element);
+    const offsets = selectionOffsets(element, selection);
+    if (!element.isContentEditable || !selection ||
+        normalizedEditorText(element.textContent) !== normalizedEditorText(value)) return false;
+    if (!session.continuous && (offsets?.start !== (session.text ? end : start) || offsets.end !== end)) return false;
+    text = text.replace(/[\r\n]+/g, " ");
+    if (text === session.text) return true;
+
+    const dictated = text || originalText;
+    const replaceFrom = start + sharedPrefix(session.text, dictated);
+    const replacement = dictated.slice(replaceFrom - start);
+    const expected = value.slice(0, replaceFrom) + replacement + value.slice(end);
+
+    // Replacing only the changed suffix keeps a managed editor's existing text nodes intact.
+    if (offsets?.start !== replaceFrom || offsets.end !== end) {
+      selectOffsets(element, selection, replaceFrom, end);
+      // Editors such as Lexical track selectionchange in a separate task.
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const selected = selectionOffsets(element, selection);
+      if (target !== session || editingTarget() !== element ||
+          normalizedEditorText(element.textContent) !== normalizedEditorText(value) ||
+          selected?.start !== replaceFrom || selected.end !== end) return false;
+    }
+
+    const range = selection.getRangeAt(0).cloneRange();
+    if (!nativeEdit(replacement) && element.textContent === value) {
+      fallbackEditable(element, selection, range, replacement);
+    }
+    await new Promise(resolve => setTimeout(resolve, 0));
+    if (target !== session ||
+        normalizedEditorText(element.textContent) !== normalizedEditorText(expected)) return false;
+
+    session.text = text;
+    session.end = start + dictated.length;
+    session.value = element.textContent;
+    if (!text) selectOffsets(element, selection, start, session.end);
+    return true;
+  }
+
+  async function apply(session, text) {
+    if (session.copyMode) {
+      panelText.value = text;
+      panelText.scrollTop = panelText.scrollHeight;
+      session.text = text;
+      return true;
+    }
+    if (!session.element.isConnected || editingTarget() !== session.element) return false;
+    return session.rich ? applyEditor(session, text) : applyTextField(session, text);
+  }
+
+  // Page events and background messages both edit the field, so edits run one at a time.
+  function enqueue(session, task) {
+    const operation = (session.work ?? Promise.resolve()).then(task);
+    session.work = operation.catch(() => {});
+    return operation;
+  }
+
+  function fieldFocused(session) {
+    return !document.hidden && document.hasFocus() && editingTarget() === session.element;
+  }
+
+  async function preview(session, text) {
+    session.pending = text;
+    if (!session.copyMode && session.continuous && session.element.isConnected && !fieldFocused(session)) return;
+    if (await apply(session, text)) {
+      session.pending = null;
+    } else if (target === session) {
+      // The field no longer matches. Keep recording and collect the whole text in the panel.
+      session.copyMode = true;
+      session.pending = null;
+      session.text = text;
+      showPanel(text, "فیلد تغییر کرد. متن کامل دیکته اینجا جمع می‌شود.");
+      refreshIcon();
+    }
+  }
+
+  function resumeField() {
+    refreshIcon();
+    const session = target;
+    if (!session?.pending || !session.continuous || !fieldFocused(session)) return;
+    void enqueue(session, async () => {
+      if (target === session && session.pending && fieldFocused(session)) await preview(session, session.pending);
+    }).catch(error => {
+      if (!handleContextError(error)) console.warn("TalkType could not update a field:", error);
+    });
+  }
+
+  function workspaceEditor() {
+    if (!sheetsPage) {
+      const frame = document.querySelector("iframe.docs-texteventtarget-iframe");
+      return frame?.contentDocument?.querySelector("[contenteditable=true]");
+    }
+    const element = editingTarget();
+    return element?.isContentEditable ? element : document.querySelector("#waffle-rich-text-editor");
+  }
+
+  // Docs and Sheets draw their own content, so text can only enter through their paste handler.
+  function insertIntoWorkspace(text) {
+    const editor = workspaceEditor();
+    if (!editor) return false;
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", sheetsPage ? text.replace(/[\r\n]+/g, " ") : text);
+    return !editor.dispatchEvent(new ClipboardEvent("paste", {
+      clipboardData, bubbles: true, cancelable: true, composed: true,
+    }));
+  }
+
+  async function finish(session, message) {
+    const { text } = message;
+    session.pending = text;
+    if (!session.copyMode && session.continuous && session.element.isConnected &&
+        editingTarget() !== session.element) session.element.focus({ preventScroll: true });
+    const accepted = await apply(session, text);
+    if (target !== session) return false;
+    if (accepted) session.pending = null;
+
+    let status = text ? "متن نهایی شد." : "گفتاری تشخیص داده نشد.";
+    if (!accepted) {
+      status = text ? "متن در پنل کپی آماده است." : "فیلد یا محل نشانگر تغییر کرده است.";
+    } else if (session.copyMode && text) {
+      const inserted = session.workspace && insertIntoWorkspace(text);
+      panelHelp.textContent = inserted ? "متن به سند فرستاده شد. اگر درج نشده، آن را کپی کن."
+        : "متن را کپی کن و هر جا خواستی بچسبان.";
+      status = inserted ? "متن به سند فرستاده شد." : "متن در پنل کپی آماده است.";
+    }
+    finishLocally(message.key, status);
+    if (accepted && !session.copyMode && message.advance && settings.advanceAfterDictation && settings.enabled &&
+        editingTarget() === session.element) {
+      focusNext(session.element);
+    }
+    return accepted;
+  }
+
+  async function handleMessage(message, session) {
+    if (target !== session) return false;
+    if (message.command === "preview") {
+      session.committed = message.committed;
+      await preview(session, message.text);
+      return target === session;
+    }
+    if (message.command === "finish") return finish(session, message);
+    if (message.command !== "notice") return false;
+    if (message.state === "cancelled") {
+      const kept = session.committed;
+      session.pending = kept !== session.text && !await apply(session, kept) && session.continuous ? kept : null;
+      finishLocally(message.key, message.text);
+    } else if (message.state === "error") {
+      // The live text is all that is left of the speech, so keep it.
+      if (session.pending && await apply(session, session.pending)) session.pending = null;
+      finishLocally(message.key, message.text);
+    } else {
+      iconState = message.state;
+      // The recording can also end by itself, for example when the microphone is unplugged.
+      if (message.state === "processing" && hold?.key === message.key) hold = null;
+      if (message.language) session.language = message.language;
+      refreshIcon();
+      if (message.state === "recording") showRecording();
+      else show(message.text, true);
+    }
+    return true;
+  }
+
+  chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    if (!extensionAvailable() || message.to !== "page" || sender.id !== chrome.runtime.id) return;
+    if (message.command === "workspace-key" && workspacePage) {
+      const source = `frame:${message.frameId}`;
+      if (hold?.latched && ["start", "tap", "double-tap"].includes(message.action)) release();
+      else if (hold?.latched && message.action === "escape") release(false, true);
+      else if (message.action === "start") press(source);
+      else if (message.action === "double-tap") pressLatched(source);
+      else if (["tap", "escape"].includes(message.action)) { /* Only matters while latched. */ }
+      else if (hold?.source === source) release(false, message.action === "cancel");
+      reply(true);
+      return;
+    }
+    if (!target || target.key !== message.key) return;
+    const session = target;
+    // A ping must be answered even while an edit is in progress.
+    const handled = message.command === "ping" ? Promise.resolve(true)
+      : enqueue(session, () => handleMessage(message, session));
+    void handled.then(reply, error => {
+      if (!handleContextError(error)) console.warn("TalkType could not update a field:", error);
+      finishLocally(message.key, "درج متن در این فیلد انجام نشد.");
+      reply(false);
+    });
+    return true;
+  });
+})();
