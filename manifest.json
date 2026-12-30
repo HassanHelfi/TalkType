@@ -31,5 +31,17 @@
   },
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; connect-src 'self' https://raw.githubusercontent.com;"
-  }
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "assets/fonts/Vazirmatn-Variable.ttf"
+      ],
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "use_dynamic_url": true
+    }
+  ]
 }

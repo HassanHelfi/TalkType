@@ -25,7 +25,9 @@ export function storedHoldKey(saved, fallback) {
 
 export function classifyKey(event) {
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
-    return reservedCode.test(event.code) && event.code.startsWith(event.key)
+    const isSelfModifier = reservedCode.test(event.code) &&
+      (event.code.startsWith(event.key) || (event.code === "AltRight" && event.key === "AltGraph"));
+    return isSelfModifier
       ? { error: "reserved" }
       : { error: "combination" };
   }

@@ -6,10 +6,12 @@ const offscreenUrl = chrome.runtime.getURL("offscreen.html");
 const sites = ["http://*/*", "https://*/*"];
 const scriptId = "dictation-field";
 let queue = Promise.resolve();
+let updateQueue = Promise.resolve();
 let activationQueue = Promise.resolve();
 let pagePreparation;
 let offscreenCreation;
-let pendingPreview;
+const pendingPreviews = new Map();
+const errorTimers = new Map();
 const pageTimeoutMs = 5000;
 
 function queueActivation(task) {
@@ -21,6 +23,11 @@ function queueActivation(task) {
 function serialize(task) {
   queue = queue.then(task).catch(error => console.error("TalkType:", error));
   return queue;
+}
+
+function serializeUpdate(task) {
+  updateQueue = updateQueue.then(task).catch(error => console.error("TalkType:", error));
+  return updateQueue;
 }
 
 function respond(reply, task) {
@@ -53,11 +60,20 @@ function page(target, command, details = {}) {
 }
 
 async function badge(tabId, label, title) {
+  if (label !== "!") clearErrorTimer(tabId);
   await Promise.all([
     chrome.action.setBadgeText({ tabId, text: label }),
     chrome.action.setBadgeBackgroundColor({ tabId, color: label === "REC" ? "#ad2945" : "#286555" }),
     chrome.action.setTitle({ tabId, title }),
   ]).catch(() => {});
+}
+
+function clearErrorTimer(tabId) {
+  const timer = errorTimers.get(tabId);
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    errorTimers.delete(tabId);
+  }
 }
 
 const fieldScript = {
@@ -138,6 +154,11 @@ async function start(target, tab) {
   const { enabled = false, ...languageSettings } = await chrome.storage.local.get(["enabled", "disabledLanguages", "dictationLanguage"]);
   if (!enabled || !tab.active) return false;
   await ensureOffscreen();
+  const [freshSettings, freshTab] = await Promise.all([
+    chrome.storage.local.get("enabled"),
+    chrome.tabs.get(target.tabId).catch(() => null),
+  ]);
+  if (!freshSettings.enabled || !freshTab?.active) return false;
   if (await audio("state")) return "busy";
   return Boolean(await audio("start", target, { languageSettings }));
 }
@@ -160,7 +181,14 @@ async function update({ target, state, text, committed, needsPermission, advance
   if (needsPermission) await chrome.storage.local.set({ enabled: false, activationPending: true, needsMicrophone: true });
   const label = { recording: "REC", loading: "…", processing: "…", error: "!" }[state] ?? "";
   await badge(target.tabId, label, text);
-  if (state === "error") setTimeout(() => void clearError(target.tabId), 8000);
+  if (state === "error") {
+    clearErrorTimer(target.tabId);
+    const timer = setTimeout(() => {
+      errorTimers.delete(target.tabId);
+      void clearError(target.tabId);
+    }, 8000);
+    errorTimers.set(target.tabId, timer);
+  }
   await within(page(target, "notice", { state, text, language }).catch(() => {}), pageTimeoutMs);
 }
 
@@ -170,17 +198,23 @@ async function clearError(tabId) {
 }
 
 function receiveUpdate(message) {
+  const key = message.target?.key;
   if (message.state !== "preview") {
-    serialize(() => update(message));
+    if (key !== undefined && ["result", "cancelled", "error"].includes(message.state)) {
+      pendingPreviews.delete(key);
+    }
+    serializeUpdate(() => update(message));
     return;
   }
-  // Each preview holds the whole text, so a slow page only needs the newest one.
-  const waiting = pendingPreview !== undefined;
-  pendingPreview = message;
+  if (key === undefined) return;
+  // Each preview holds the whole text, so a slow page only needs the newest one per session.
+  const waiting = pendingPreviews.has(key);
+  pendingPreviews.set(key, message);
   if (waiting) return;
-  serialize(() => {
-    const latest = pendingPreview;
-    pendingPreview = undefined;
+  serializeUpdate(() => {
+    const latest = pendingPreviews.get(key);
+    pendingPreviews.delete(key);
+    if (!latest) return;
     return update(latest);
   });
 }
@@ -292,7 +326,10 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
 
   if (message.command === "workspace-context" || message.command === "workspace-key") {
     const url = sender.tab?.url;
+    let senderOrigin = "";
+    try { senderOrigin = sender.origin || (sender.url ? new URL(sender.url).origin : ""); } catch {}
     const valid = sender.frameId > 0 &&
+      senderOrigin === "https://docs.google.com" &&
       /^https:\/\/docs\.google\.com\/(?:document|spreadsheets)\/(?:u\/\d+\/)?d\/[^/]+/.test(url ?? "");
     if (message.command === "workspace-context" || !valid || !sender.tab.active ||
         !["start", "stop", "cancel", "tap", "double-tap", "escape"].includes(message.action)) {

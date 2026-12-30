@@ -1,20 +1,137 @@
 <!doctype html>
 <html lang="fa" dir="rtl">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>تست TalkType</title>
-<style>
-  :root { color-scheme: light dark; font: 16px/1.7 system-ui; }
-  main { max-width: 35rem; margin: 4rem auto; padding: 0 1rem; }
-  label { display: block; margin-top: 1rem; }
-  input, textarea, [contenteditable] { display: block; box-sizing: border-box; width: 100%; padding: .6rem; border: 1px solid #888; border-radius: .35rem; font: inherit; }
-  [contenteditable] { min-height: 4rem; }
-</style>
-<main>
-  <h1>تست TalkType</h1>
-  <p>داخل ورودی اول کلیک کن. روی آیکن کنار فیلد کلیک کن و حرف بزن، و برای پایان دوباره کلیک کن. می‌توانی کلید دیکته یا آیکن را هم نگه داری و در پایان رها کنی. بعد از پایان، متن نهایی می‌شود و نشانگر در همان فیلد می‌ماند.</p>
-  <label for="text">ورودی متنی</label><input id="text" type="text">
-  <label for="notes">متن چندخطی</label><textarea id="notes" rows="3"></textarea>
-  <label id="editor-label">ویرایشگر ساده</label><div id="editor" role="textbox" aria-labelledby="editor-label" aria-multiline="true" contenteditable="true"></div>
-</main>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>صفحهٔ تست TalkType</title>
+  <style>
+    @font-face {
+      font-family: "VazirmatnLocal";
+      src: url("assets/fonts/Vazirmatn-Variable.ttf") format("truetype");
+      font-weight: 100 900;
+      font-display: swap;
+    }
+    :root {
+      color-scheme: light dark;
+      --bg: #f1f5fb;
+      --card: #ffffff;
+      --line: rgba(15, 23, 42, 0.10);
+      --text: #0f172a;
+      --muted: #5a6a82;
+      --accent: #4f46e5;
+      --ring: rgba(79, 70, 229, 0.20);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b0e14;
+        --card: #131822;
+        --line: rgba(255, 255, 255, 0.09);
+        --text: #f1f5f9;
+        --muted: #90a1b8;
+        --accent: #38bdf8;
+        --ring: rgba(56, 189, 248, 0.24);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 2.5rem 1rem 4rem;
+      font: 15px/1.7 "VazirmatnLocal", system-ui, "Segoe UI", Tahoma, sans-serif;
+      color: var(--text);
+      background: var(--bg);
+    }
+    main {
+      max-width: 40rem;
+      margin: 0 auto;
+      padding: 1.75rem;
+      border-radius: 18px;
+      border: 1px solid var(--line);
+      background: var(--card);
+      box-shadow: 0 14px 36px -18px rgba(0, 0, 0, 0.25);
+    }
+    header { margin-bottom: 1.5rem; }
+    h1 { margin: 0 0 0.35rem; font-size: 1.55rem; }
+    .lead { margin: 0; color: var(--muted); font-size: 0.92rem; }
+    .field { margin-top: 1.15rem; }
+    label { display: block; margin-bottom: 0.35rem; font-weight: 600; font-size: 0.92rem; }
+    .hint { color: var(--muted); font-weight: 400; font-size: 0.8rem; }
+    input, textarea, [contenteditable] {
+      display: block;
+      width: 100%;
+      padding: 0.7rem 0.85rem;
+      border: 1px solid var(--line);
+      border-radius: 11px;
+      background: var(--bg);
+      color: var(--text);
+      font: inherit;
+      outline: none;
+      transition: border-color 0.16s ease, box-shadow 0.16s ease;
+    }
+    input:focus, textarea:focus, [contenteditable]:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--ring);
+    }
+    [contenteditable] { min-height: 5.5rem; }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.9rem;
+    }
+    @media (max-width: 560px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+    .tips {
+      margin-top: 1.5rem;
+      padding: 0.85rem 1rem;
+      border-radius: 12px;
+      border: 1px dashed var(--line);
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
+    .tips ul { margin: 0.3rem 0 0; padding-inline-start: 1.2rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>صفحهٔ تست TalkType</h1>
+      <p class="lead">داخل هر فیلد کلیک کن تا آیکن میکروفون با پوستهٔ انتخابی تو ظاهر شود. هم ضبط کوتاه (نگه‌داشتن کلید یا آیکن) و هم ضبط پیوسته (کلیک یا دو بار زدن کلید پیش‌فرض) را آزمایش کن.</p>
+    </header>
+
+    <div class="field">
+      <label for="text">ورودی متنی ساده</label>
+      <input id="text" type="text" placeholder="اینجا کلیک کن و صحبت کن…">
+    </div>
+
+    <div class="grid">
+      <div class="field">
+        <label for="search">فیلد جست‌وجو <span class="hint">(type=search)</span></label>
+        <input id="search" type="search" placeholder="عبارت جست‌وجو…">
+      </div>
+      <div class="field">
+        <label for="limited">محدود به ۲۰ کاراکتر <span class="hint">(maxlength)</span></label>
+        <input id="limited" type="text" maxlength="20" placeholder="حداکثر ۲۰ کاراکتر">
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="notes">متن چندخطی <span class="hint">(textarea)</span></label>
+      <textarea id="notes" rows="3" placeholder="یادداشت‌های چندخطی…"></textarea>
+    </div>
+
+    <div class="field">
+      <label id="editor-label" for="editor">ویرایشگر ساده <span class="hint">(contenteditable)</span></label>
+      <div id="editor" role="textbox" aria-labelledby="editor-label" aria-multiline="true" contenteditable="true"></div>
+    </div>
+
+    <section class="tips">
+      <strong>نکات تست:</strong>
+      <ul>
+        <li>پوستهٔ افزونه را از پنجرهٔ TalkType عوض کن و تغییر آنی آیکن کنار فیلد را ببین.</li>
+        <li>برای تست لغو ضبط، حین صحبت کلید <code>Esc</code> را بزن.</li>
+        <li>برای تست جابه‌جایی خودکار، گزینهٔ «رفتن به فیلد بعدی» را در پنجرهٔ افزونه روشن کن.</li>
+      </ul>
+    </section>
+  </main>
+</body>
 </html>

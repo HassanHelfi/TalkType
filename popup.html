@@ -1,45 +1,228 @@
 <!doctype html>
-<html lang="fa" dir="rtl">
-<meta charset="utf-8">
-<title>TalkType</title>
-<link rel="stylesheet" href="popup.css">
-<main>
-  <header>
-    <img src="assets/mic-48.png" width="38" height="38" alt="">
-    <div><h1 lang="en" dir="ltr">TalkType</h1><p>دیکتهٔ آفلاین</p></div>
-  </header>
-  <section class="switches" aria-label="تنظیمات دیکته">
-    <label class="row"><span>فعال‌کردن دیکته</span><input id="enabled" class="switch" type="checkbox" role="switch" disabled></label>
-    <label class="row"><span>رفتن به فیلد بعدی (اختیاری)</span><input id="advance" class="switch" type="checkbox" role="switch"></label>
-  </section>
-  <section class="key-row" aria-label="کلید دیکته">
-    <div><span>کلید دیکته</span><kbd id="key"></kbd></div>
-    <div class="key-actions">
-      <button id="pick" type="button" aria-describedby="key-help">تغییر کلید</button>
-      <button id="reset" type="button">پیش‌فرض</button>
+<html lang="fa" dir="rtl" data-theme="aurora">
+<head>
+  <meta charset="utf-8">
+  <title>TalkType</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="hero">
+      <div class="brand">
+        <div class="logo-wrap" id="logo-wrap" aria-hidden="true">
+          <img src="assets/mic-128.png" width="40" height="40" alt="">
+        </div>
+        <div class="brand-text">
+          <h1 lang="en" dir="ltr">TalkType</h1>
+          <p>دیکتهٔ هوشمند و آفلاین</p>
+        </div>
+      </div>
+      <span id="state-pill" class="state-pill" data-state="off">
+        <span class="dot" aria-hidden="true"></span>
+        <span id="state-pill-text">غیرفعال</span>
+      </span>
+    </header>
+
+    <div id="status-banner" class="banner" data-kind="info" role="status" aria-live="polite" hidden>
+      <span class="banner-icon" id="banner-icon" aria-hidden="true"></span>
+      <p id="status" class="banner-text"></p>
+      <button id="status-dismiss" type="button" class="banner-close" aria-label="بستن پیام">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M18 6 6 18M6 6l12 12"></path>
+        </svg>
+      </button>
     </div>
-    <p id="key-help" hidden></p>
-  </section>
-  <section class="modes" aria-label="روش‌های ضبط">
-    <p><b>ضبط پیوسته:</b> روی آیکن کنار فیلد کلیک کن یا کلید پیش‌فرض را دو بار سریع بزن. برای پایان، یک بار کلیک کن یا کلید را بزن.</p>
-    <p><b>ضبط کوتاه:</b> کلید یا آیکن را نگه دار و در پایان رها کن.</p>
-  </section>
-  <details id="model-settings">
-    <summary>مدل‌های زبان</summary>
-    <p>مدل‌های دلخواهت را دانلود کن. مدل‌های نصب‌شده را روشن یا خاموش کن. اگر چند زبان روشن باشند، یکی را برای دیکته انتخاب کن.</p>
-    <div id="model-list"></div>
-    <label id="dictation-language-row" hidden>زبان دیکته
-      <select id="dictation-language"><option value="">انتخاب زبان</option></select>
-    </label>
-    <p id="language-hint"></p>
-    <p id="model-status" role="status"></p>
-  </details>
-  <p id="status" role="status"></p>
-  <div id="mic-help" hidden>
-    <p>در تنظیمات TalkType در Chrome، <span lang="en" dir="ltr">Microphone</span> را روی <span lang="en" dir="ltr">Allow</span> بگذار. بعد پنجرهٔ TalkType را دوباره باز کن تا دیکته فعال شود.</p>
-    <button id="copy-settings" type="button">کپی نشانی تنظیمات میکروفون</button>
-    <input id="settings-address" aria-label="نشانی تنظیمات میکروفون در Chrome" dir="ltr" readonly hidden>
-  </div>
-</main>
-<script type="module" src="popup.js"></script>
+
+    <div id="mic-help" class="callout" hidden>
+      <div class="callout-head">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 9v4"></path>
+          <path d="M12 17h.01"></path>
+          <path d="m10.29 3.86-8.48 14.7A2 2 0 0 0 3.54 21.5h16.92a2 2 0 0 0 1.73-2.94l-8.48-14.7a2 2 0 0 0-3.42 0Z"></path>
+        </svg>
+        <strong>نیاز به تأیید دسترسی میکروفون</strong>
+      </div>
+      <ol class="callout-steps">
+        <li>نشانی تنظیمات زیر را کپی و در نوار آدرس Chrome باز کن.</li>
+        <li>گزینهٔ <span lang="en" dir="ltr">Microphone</span> را روی <span lang="en" dir="ltr">Allow</span> قرار بده.</li>
+        <li>پنجرهٔ TalkType را دوباره باز کن تا فعال‌سازی تکمیل شود.</li>
+      </ol>
+      <button id="copy-settings" type="button" class="btn btn-primary btn-full">کپی نشانی تنظیمات میکروفون</button>
+      <input id="settings-address" class="address-input" aria-label="نشانی تنظیمات میکروفون در Chrome" dir="ltr" readonly hidden>
+    </div>
+
+    <section class="card controls-card" aria-label="تنظیمات اصلی دیکته">
+      <label class="row">
+        <span class="row-info">
+          <span class="icon-tile icon-tile-primary" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="9" y="2.5" width="6" height="11" rx="3"></rect>
+              <path d="M5.5 10.5a6.5 6.5 0 0 0 13 0"></path>
+              <path d="M12 17v4"></path>
+              <path d="M8.5 21h7"></path>
+            </svg>
+          </span>
+          <span class="row-copy">
+            <span class="row-title">فعال‌کردن دیکته</span>
+            <span class="row-sub">نمایش دکمه کنار فیلدهای متنی</span>
+          </span>
+        </span>
+        <input id="enabled" class="switch" type="checkbox" role="switch" disabled>
+      </label>
+
+      <label class="row">
+        <span class="row-info">
+          <span class="icon-tile" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 12h12"></path>
+              <path d="m11 7 5 5-5 5"></path>
+              <path d="M20 5v14"></path>
+            </svg>
+          </span>
+          <span class="row-copy">
+            <span class="row-title">رفتن به فیلد بعدی</span>
+            <span class="row-sub">جابه‌جایی خودکار پس از پایان ضبط</span>
+          </span>
+        </span>
+        <input id="advance" class="switch" type="checkbox" role="switch">
+      </label>
+    </section>
+
+    <section class="card key-card" id="key-card" aria-label="کلید میانبر دیکته">
+      <div class="key-top">
+        <span class="row-info">
+          <span class="icon-tile" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2.5" y="4.5" width="19" height="15" rx="3"></rect>
+              <path d="M6.5 9h.01M10 9h.01M14 9h.01M17.5 9h.01M7.5 12.5h.01M11 12.5h.01M14.5 12.5h.01M17.5 12.5h.01"></path>
+              <path d="M7.5 16h9"></path>
+            </svg>
+          </span>
+          <span class="row-copy">
+            <span class="row-title">کلید دیکته</span>
+            <kbd id="key" class="keycap"></kbd>
+          </span>
+        </span>
+        <div class="key-actions">
+          <button id="pick" type="button" class="btn btn-soft" aria-describedby="key-help">تغییر</button>
+          <button id="reset" type="button" class="btn btn-ghost">پیش‌فرض</button>
+        </div>
+      </div>
+      <p id="key-help" class="helper" hidden></p>
+    </section>
+
+    <section class="modes-grid" aria-label="روش‌های ضبط">
+      <article class="mode-card">
+        <div class="mode-head">
+          <span class="mode-icon mode-icon-rec" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round">
+              <path d="M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4"></path>
+            </svg>
+          </span>
+          <span>ضبط پیوسته</span>
+        </div>
+        <p>کلیک روی آیکن یا دو بار زدن کلید پیش‌فرض. پایان با کلیک دوباره.</p>
+      </article>
+      <article class="mode-card">
+        <div class="mode-head">
+          <span class="mode-icon mode-icon-hold" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="9" y="3" width="6" height="10" rx="3"></rect>
+              <path d="M5.5 10.5a6.5 6.5 0 0 0 13 0M12 17v4"></path>
+            </svg>
+          </span>
+          <span>ضبط کوتاه</span>
+        </div>
+        <p>کلید یا آیکن را نگه دار و رها کن. لغو فوری با <kbd lang="en">Esc</kbd>.</p>
+      </article>
+    </section>
+
+    <details id="model-settings" class="card models-card">
+      <summary class="models-summary">
+        <span class="row-info">
+          <span class="icon-tile" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m5 8 6 6"></path>
+              <path d="m4 14 6-6 2-3"></path>
+              <path d="M2 5h12"></path>
+              <path d="M7 2h1"></path>
+              <path d="m22 22-5-10-5 10"></path>
+              <path d="M14 18h6"></path>
+            </svg>
+          </span>
+          <span class="row-copy">
+            <span class="row-title">مدل‌های زبان</span>
+            <span id="onboarding-note" class="row-sub" hidden>قدم اول: یک مدل دانلود کن</span>
+          </span>
+        </span>
+        <span class="summary-meta">
+          <span id="model-count-badge" class="count-badge">نصب نشده</span>
+          <svg class="chevron" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m6 9 6 6 6-6"></path>
+          </svg>
+        </span>
+      </summary>
+      <div class="models-body">
+        <p class="models-intro">فقط برای دانلود اولیه اینترنت لازم است؛ پس از آن همه‌چیز کاملاً آفلاین روی دستگاه اجرا می‌شود.</p>
+        <div id="model-list" class="model-list"></div>
+        <label id="dictation-language-row" class="language-select-row" hidden>
+          <span>زبان فعال دیکته</span>
+          <select id="dictation-language"><option value="">انتخاب زبان</option></select>
+        </label>
+        <p id="language-hint" class="language-hint" hidden></p>
+        <p id="model-status" class="model-status" role="status" hidden></p>
+      </div>
+    </details>
+
+    <section class="card theme-card" aria-label="انتخاب پوسته">
+      <div class="theme-head">
+        <span class="theme-label">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8Z"></path>
+            <circle cx="13.5" cy="6.5" r=".6" fill="currentColor"></circle>
+            <circle cx="17.5" cy="10.5" r=".6" fill="currentColor"></circle>
+            <circle cx="8.5" cy="7.5" r=".6" fill="currentColor"></circle>
+            <circle cx="6.5" cy="12.5" r=".6" fill="currentColor"></circle>
+          </svg>
+          <span>پوستهٔ ظاهری</span>
+        </span>
+        <span id="theme-name" class="theme-current">شفق</span>
+      </div>
+      <div class="theme-grid" id="theme-swatches" role="group" aria-label="پوسته‌های رنگی">
+        <button type="button" class="theme-tile" data-theme-value="aurora" aria-pressed="true" aria-label="شفق (روشن)" title="شفق">
+          <span class="mini-ui mini-aurora" aria-hidden="true"><i></i><b></b></span>
+          <span class="tile-label">شفق</span>
+        </button>
+        <button type="button" class="theme-tile" data-theme-value="sand" aria-pressed="false" aria-label="سند (گرم)" title="سند">
+          <span class="mini-ui mini-sand" aria-hidden="true"><i></i><b></b></span>
+          <span class="tile-label">سند</span>
+        </button>
+        <button type="button" class="theme-tile" data-theme-value="sage" aria-pressed="false" aria-label="یشمی (آرام)" title="یشمی">
+          <span class="mini-ui mini-sage" aria-hidden="true"><i></i><b></b></span>
+          <span class="tile-label">یشمی</span>
+        </button>
+        <button type="button" class="theme-tile" data-theme-value="obsidian" aria-pressed="false" aria-label="ابسیدین (تاریک)" title="ابسیدین">
+          <span class="mini-ui mini-obsidian" aria-hidden="true"><i></i><b></b></span>
+          <span class="tile-label">ابسیدین</span>
+        </button>
+        <button type="button" class="theme-tile" data-theme-value="plum" aria-pressed="false" aria-label="آلبالویی (شب)" title="آلبالویی">
+          <span class="mini-ui mini-plum" aria-hidden="true"><i></i><b></b></span>
+          <span class="tile-label">مخملی</span>
+        </button>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <span class="footer-badge">
+        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"></path>
+          <path d="m9 12 2 2 4-4"></path>
+        </svg>
+        <span>۱۰۰٪ آفلاین پس از دانلود مدل</span>
+      </span>
+      <span id="version-label" class="version-tag" lang="en" dir="ltr">v0.8.1</span>
+    </footer>
+  </main>
+  <script type="module" src="popup.js"></script>
+</body>
 </html>

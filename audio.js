@@ -46,7 +46,6 @@ function receive(data) {
   }
   const session = current;
   if (!session || session.target.key !== data.id) return;
-  if (session.audioFinished) awaitResult(session);
   if (data.type === "preview") {
     notify(session, "preview", data.text, { committed: data.committed });
   } else if (data.type === "result" && dispose(session)) {
@@ -55,7 +54,33 @@ function receive(data) {
 }
 
 function reportModels(error) {
-  void chrome.runtime.sendMessage({ to: "model-popup", error }).catch(() => {});
+  void chrome.runtime.sendMessage({
+    to: "model-popup",
+    error,
+    job: modelJob ? { ...modelJob } : null,
+  }).catch(() => {});
+}
+
+function describeModelError(cause, command) {
+  if (command === "remove-model") {
+    return "حذف مدل انجام نشد. دوباره تلاش کن.";
+  }
+  if (cause?.code === "timeout") {
+    return "زمان دانلود تمام شد. اتصال اینترنت را بررسی کن و دوباره امتحان کن.";
+  }
+  if (cause?.code === "network") {
+    return "اتصال اینترنت قطع شد یا قابل دسترس نیست. دوباره تلاش کن.";
+  }
+  if (cause?.code === "quota" || cause?.name === "QuotaExceededError") {
+    return "فضای ذخیره‌سازی مرورگر کافی نیست.";
+  }
+  if (cause?.code === "integrity") {
+    return "فایل دریافت‌شده معتبر نبود. دوباره دانلود کن.";
+  }
+  if (cause?.code === "http") {
+    return "سرور مدل در دسترس نبود. چند لحظه بعد دوباره امتحان کن.";
+  }
+  return "مدل آماده نشد. اینترنت و فضای ذخیره‌سازی را بررسی کن.";
 }
 
 async function changeModels(command, language) {
@@ -67,15 +92,15 @@ async function changeModels(command, language) {
         reportModels();
       });
     } else {
-      if (recognizer?.language === language) {
-        if (current?.worker) fail(current, new Error("Model removed during dictation."));
-        dropRecognizer();
+      if (current && (recognizer?.language === language || current.language === language)) {
+        fail(current, new Error("Model removed during dictation."));
       }
+      if (recognizer?.language === language) dropRecognizer();
       await removeModel(language);
     }
   } catch (cause) {
     console.error(cause);
-    error = "مدل آماده نشد. اینترنت و فضای ذخیره‌سازی را بررسی کن.";
+    error = describeModelError(cause, command);
   } finally {
     modelJob = null;
     if (!error) {
@@ -110,17 +135,28 @@ function dispose(session) {
   return true;
 }
 
+function describeAudioError(error, fallback) {
+  if (error?.name === "NotAllowedError" || error?.name === "PermissionDeniedError") {
+    return { text: "دسترسی میکروفون را فعال کن و دوباره دیکته را شروع کن.", needsPermission: true };
+  }
+  if (error?.name === "NotFoundError" || error?.name === "DevicesNotFoundError") {
+    return { text: "میکروفونی پیدا نشد. اتصال دستگاه را بررسی کن." };
+  }
+  if (error?.name === "NotReadableError" || error?.name === "TrackStartError") {
+    return { text: "میکروفون توسط برنامهٔ دیگری اشغال است یا قابل دسترسی نیست." };
+  }
+  if (error?.name === "AbortError") {
+    return { text: "راه‌اندازی میکروفون متوقف شد. دوباره امتحان کن." };
+  }
+  return { text: fallback };
+}
+
 function fail(session, error, message = "ضبط یا تبدیل صدا انجام نشد. دوباره تلاش کن.") {
   if (!dispose(session)) return;
   dropRecognizer();
   console.error(error);
-  if (error.name === "NotAllowedError" || error.name === "PermissionDeniedError") {
-    notify(session, "error", "دسترسی میکروفون را فعال کن و دوباره دیکته را شروع کن.", { needsPermission: true });
-  } else {
-    notify(session, "error", error.name === "NotFoundError"
-      ? "میکروفونی پیدا نشد."
-      : message);
-  }
+  const { text, needsPermission } = describeAudioError(error, message);
+  notify(session, "error", text, needsPermission ? { needsPermission: true } : {});
 }
 
 async function start(session) {
@@ -136,12 +172,20 @@ async function start(session) {
       return;
     }
     if (current !== session) return;
+    session.language = language;
+    if (modelJob?.command === "remove-model" && modelJob.language === language) {
+      if (dispose(session)) notify(session, "error", "مدل زبان در حال تغییر است. چند لحظه صبر کن.");
+      return;
+    }
     // Loading the model while Chrome opens the microphone shortens the first start.
     session.worker = useRecognizer(language);
     session.worker.postMessage({ type: "start", id: session.target.key, language });
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } });
-    if (current !== session) {
+    if (current !== session || (modelJob?.command === "remove-model" && modelJob.language === language)) {
       stream.getTracks().forEach(track => track.stop());
+      if (current === session && dispose(session)) {
+        notify(session, "error", "مدل زبان در حال تغییر است. چند لحظه صبر کن.");
+      }
       return;
     }
     session.stream = stream;
@@ -235,11 +279,19 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   } else if (message.command === "unload") {
     if (!current) dropRecognizer();
     reply(true);
-  } else if (message.command === "start" && !current) {
+  } else if (message.command === "start") {
+    if (current) {
+      reply(false);
+      return;
+    }
     current = { target: message.target, state: "loading", languageSettings: message.languageSettings };
     void start(current);
     reply(true);
-  } else if (current && message.target?.key === current.target.key) {
+  } else if (["stop", "cancel", "latch"].includes(message.command)) {
+    if (!current || message.target?.key !== current.target.key) {
+      reply(false);
+      return;
+    }
     if (message.command === "latch") current.target.continuous = true;
     if (message.command === "stop") stop(current, message.advance);
     if (message.command === "cancel") {

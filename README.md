@@ -1,24 +1,89 @@
 # TalkType
 
-افزونهٔ Chrome برای دیکتهٔ فارسی، انگلیسی و عربی. بعد از دانلود مدل زبان، گفتار روی دستگاه پردازش می‌شود. در فیلدهای متنی وب، متن هنگام صحبت ظاهر می‌شود.
+**Offline, live speech-to-text dictation for Chrome** supporting **Persian (`fa`)**, **English (`en`)**, and **Arabic (`ar`)**. Once a language model is downloaded, all audio processing happens locally on your device via WebAssembly (`TinyASR`).
 
-## نصب
+> [راهنمای کامل فارسی (README-fa.md)](README-fa.md)
 
-1. در GitHub روی **Code → Download ZIP** بزن و فایل را باز کن.
-2. در Chrome به `chrome://extensions` برو، **Developer mode** را روشن کن و **Load unpacked** را بزن.
-3. پوشه‌ای را که `manifest.json` داخل آن است انتخاب کن.
-4. از آیکن **TalkType**، مدل زبان موردنیاز را دانلود کن، دیکته را روشن کن و مجوزهای اولیه را تأیید کن. اگر چند زبان روشن باشند، زبان دیکته را انتخاب کن.
+---
 
-## استفاده
+## Features
 
-- داخل کادر متن، **Option راست** روی مک یا **Control راست** روی ویندوز و لینوکس را نگه دار و صحبت کن. برای پایان، کلید را رها کن.
-- برای ضبط پیوسته، روی آیکن کنار فیلد کلیک کن. برای توقف دوباره کلیک کن. در این حالت میکروفون تا زمان توقف روشن می‌ماند.
-- در **Google Docs** و **Sheets**، متن در پنل TalkType نمایش داده می‌شود. **کپی** را بزن و متن را در محل نشانگر یا سلول انتخاب‌شده بچسبان.
+- **100% offline recognition** after initial model download — audio never leaves your browser.
+- **Live streaming previews** directly inside `<input>`, `<textarea>`, and `contenteditable` editors (React, Lexical, Tiptap, iframes).
+- **Two recording modes**:
+  - **Hold-to-talk (Short):** Hold the shortcut key or floating mic button, speak, and release.
+  - **Continuous (Latched):** Click the floating mic button (or double-tap the default modifier key) to keep recording until clicked/pressed again. Press `Esc` to cancel.
+- **Studio multi-theme UI (5 handcrafted palettes, synced across popup & web pages):**
+  - `Aurora` (شفق — luminous light default), `Sand` (سند — warm editorial light), `Sage` (یشمی — calm botanical light), `Obsidian` (ابسیدین — graphite dark), and `Plum` (مخملی — velvet twilight dark).
+- **100% offline assets:** Bundled local `Vazirmatn` variable font (`assets/fonts/Vazirmatn-Variable.ttf`), crisp vector icons, and local WebAssembly engine — internet is only used once to download language models.
+- **Google Docs & Sheets support:** Live text renders inside a themed floating copy panel with one-click copy (no debugger permission or Google login required).
+- **Actionable error handling:** Clear, localized error banners and toasts for microphone permissions, missing/busy microphone devices, network/timeout/quota/integrity download failures, and field changes.
+- **Custom physical shortcut picker:** Bind any Latin letter (`A–Z`) with built-in protection against reserved, combination, and non-ASCII keys.
+- **Optional auto-advance:** Move focus to the next editable field after dictation completes.
 
-Chrome 119 یا جدیدتر لازم است. اینترنت برای دانلود اولیهٔ مدل لازم است. افزونه برای تشخیص گفتار صدا را به سرور نمی‌فرستد.
+---
 
-[راهنمای کامل فارسی](README-fa.md) · [موتور TinyASR](https://github.com/dkaraush/tinyasr)
+## Quick Start
 
-## TinyASR
+1. Download or clone this repository.
+2. Open `chrome://extensions` in Chrome **119+** and enable **Developer mode**.
+3. Click **Load unpacked** and select the folder containing `manifest.json`.
+4. Click the **TalkType** toolbar icon:
+   - Open **مدل‌های زبان** (Language models) and download Persian, English, or Arabic.
+   - Toggle **فعال‌کردن دیکته** (Enable dictation) on and approve the requested site & microphone permissions.
+   - Pick your favorite color theme from the top swatch bar.
 
-فایل `assets/tinyasr.wasm` از TinyASR است. [سورس همین نسخه](https://github.com/dkaraush/tinyasr/tree/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0) · [دستور ساخت WASM](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/web/build.sh) · [مجوز GPLv3](third_party/TinyASR-LICENSE) · [اجازهٔ اضافی توزیع](third_party/TinyASR-LICENSE-EXCEPTION.md)
+---
+
+## Keyboard Shortcuts
+
+| Platform | Default Key | Behavior |
+|---|---|---|
+| macOS | Right `Option` (`AltRight`) | Hold for short dictation · Double-tap for continuous |
+| Windows / Linux | Right `Control` (`ControlRight`) | Hold for short dictation · Double-tap for continuous |
+| Any | `Esc` | Cancel the current dictation |
+
+---
+
+## Local Sandbox & Tests
+
+Start the included test page locally:
+
+```bash
+python3 -m http.server 8766 --bind 127.0.0.1
+```
+
+Then open `http://127.0.0.1:8766/test-page.html` in Chrome.
+
+Run the automated unit test suite (Node.js 22+, zero external dependencies):
+
+```bash
+node --test tests/*.test.mjs
+```
+
+---
+
+## Architecture
+
+| File | Responsibility |
+|---|---|
+| `manifest.json` | MV3 extension config, CSP, permissions |
+| `background.js` | Service worker, control/update queues, tab lifecycle, workspace origin validation |
+| `audio.js` | Offscreen document managing mic capture, `AudioWorklet`, recognizer worker, and model jobs |
+| `pcm-worklet.js` | 16 kHz mono PCM streaming worklet |
+| `recognizer.js` | Module Web Worker wrapping `assets/tinyasr.wasm` |
+| `models.js` / `model-files.js` | Cache API storage, SHA-256 verification, gzip decompression, typed error reporting |
+| `field.js` | Content script handling editable fields, Shadow DOM floating UI, themes, and copy panel |
+| `popup.html` / `popup.css` / `popup.js` | Extension popup UI, 5 themes, status banners, key picker, model manager |
+| `key-rules.js` | Shortcut validation and platform defaults |
+| `deadline.js` | Promise timeout helper |
+| `tests/` | Unit tests using `node:test` |
+
+---
+
+## TinyASR & License
+
+- Engine: `assets/tinyasr.wasm` from [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr/tree/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0)
+- Build script: [web/build.sh](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/web/build.sh)
+- Models: downloaded once on demand from [TinyASR models](https://github.com/dkaraush/tinyasr/tree/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/models) with SHA-256 verification.
+- License: [GPLv3](third_party/TinyASR-LICENSE) · [Store distribution exception](third_party/TinyASR-LICENSE-EXCEPTION.md)

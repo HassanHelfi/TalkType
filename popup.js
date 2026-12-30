@@ -6,24 +6,115 @@ import { within } from "./deadline.js";
 const enabled = document.querySelector("#enabled");
 const advance = document.querySelector("#advance");
 const key = document.querySelector("#key");
+const keyCard = document.querySelector("#key-card");
 const pick = document.querySelector("#pick");
 const reset = document.querySelector("#reset");
 const keyHelp = document.querySelector("#key-help");
+const statusBanner = document.querySelector("#status-banner");
+const bannerIcon = document.querySelector("#banner-icon");
 const status = document.querySelector("#status");
+const statusDismiss = document.querySelector("#status-dismiss");
+const statePill = document.querySelector("#state-pill");
+const statePillText = document.querySelector("#state-pill-text");
+const logoWrap = document.querySelector("#logo-wrap");
 const micHelp = document.querySelector("#mic-help");
 const copySettings = document.querySelector("#copy-settings");
 const settingsAddress = document.querySelector("#settings-address");
+const onboardingNote = document.querySelector("#onboarding-note");
+const versionLabel = document.querySelector("#version-label");
+const themeName = document.querySelector("#theme-name");
+const themeTiles = [...document.querySelectorAll("[data-theme-value]")];
+
+const themeMeta = {
+  aurora: "شفق",
+  sand: "سند",
+  sage: "یشمی",
+  obsidian: "ابسیدین",
+  plum: "مخملی",
+};
+const legacyThemeMap = {
+  ocean: "aurora",
+  sunset: "sand",
+  emerald: "sage",
+  lavender: "plum",
+  midnight: "obsidian",
+};
+function normalizeTheme(name) {
+  if (Object.hasOwn(themeMeta, name)) return name;
+  if (Object.hasOwn(legacyThemeMap, name)) return legacyThemeMap[name];
+  return "aurora";
+}
+
+const bannerSvg = {
+  info: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><path d="M12 16v-4M12 8h.01"/></svg>',
+  success: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><path d="m8.5 12.2 2.4 2.4 4.8-5.1"/></svg>',
+  warning: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4M12 16.5h.01"/><path d="m10.3 4-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3l-8-14a2 2 0 0 0-3.4 0Z"/></svg>',
+  error: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><path d="m15 9-6 6M9 9l6 6"/></svg>',
+};
+
 const sites = ["http://*/*", "https://*/*"];
 const { os } = await chrome.runtime.getPlatformInfo();
 const defaultHoldKey = defaultBindingFor(os);
-const defaults = { enabled: false, ...defaultHoldKey, advanceAfterDictation: false, activationPending: false, needsMicrophone: false };
+const defaults = {
+  enabled: false,
+  ...defaultHoldKey,
+  advanceAfterDictation: false,
+  activationPending: false,
+  needsMicrophone: false,
+  theme: "aurora",
+};
 const origin = chrome.runtime.getURL("").replace(/\/$/, "");
 const microphoneSettings = "chrome://settings/content/siteDetails?site=" + encodeURIComponent(origin);
+
 let choosing = false;
 let saving = false;
 let candidate;
 const pressed = new Set();
+
 keyHelp.textContent = pickerText.instruction;
+try {
+  const version = chrome.runtime.getManifest?.().version;
+  if (version) versionLabel.textContent = `v${version}`;
+} catch {}
+
+function applyTheme(name) {
+  const theme = normalizeTheme(name);
+  document.documentElement.dataset.theme = theme;
+  themeName.textContent = themeMeta[theme];
+  for (const button of themeTiles) {
+    button.setAttribute("aria-pressed", String(button.dataset.themeValue === theme));
+  }
+}
+
+for (const button of themeTiles) {
+  button.addEventListener("click", () => {
+    const theme = normalizeTheme(button.dataset.themeValue);
+    applyTheme(theme);
+    void chrome.storage.local.set({ theme }).catch(() => {
+      showStatus("ذخیرهٔ پوسته انجام نشد.", "error");
+    });
+  });
+}
+
+function showStatus(text, kind = "info") {
+  if (!text) {
+    status.textContent = "";
+    statusBanner.hidden = true;
+    return;
+  }
+  statusBanner.dataset.kind = kind;
+  bannerIcon.innerHTML = bannerSvg[kind] ?? bannerSvg.info;
+  status.textContent = text;
+  statusBanner.hidden = false;
+}
+
+statusDismiss.addEventListener("click", () => showStatus(""));
+
+function updateStatePill(state, label) {
+  statePill.dataset.state = state;
+  statePillText.textContent = label;
+  logoWrap.classList.toggle("is-active", state === "on");
+}
 
 function background(command) {
   return chrome.runtime.sendMessage({ to: "background", command });
@@ -43,46 +134,78 @@ async function microphoneAccess() {
       return "granted";
     }), 5000, "needs-settings");
   } catch (error) {
-    if (error.name === "NotFoundError") return "no-device";
-    if (error.name === "NotAllowedError") return "needs-settings";
+    if (error.name === "NotFoundError" || error.name === "DevicesNotFoundError") return "no-device";
+    if (error.name === "NotReadableError" || error.name === "TrackStartError") return "device-busy";
+    if (error.name === "NotAllowedError" || error.name === "PermissionDeniedError") return "needs-settings";
     throw error;
   }
 }
 
 function showMicrophoneHelp() {
-  status.textContent = "Chrome برای میکروفون به یک تأیید اولیه نیاز دارد.";
+  updateStatePill("pending", "نیاز به مجوز");
+  showStatus("Chrome برای میکروفون به یک تأیید اولیه نیاز دارد.", "warning");
   micHelp.hidden = false;
+}
+
+async function showReadyMessage() {
+  const installed = await installedModels().catch(() => []);
+  if (installed.length) {
+    showStatus("آماده است. داخل یک فیلد کلیک کن و دیکته را شروع کن.", "success");
+  } else {
+    modelSettings.open = true;
+    showStatus("دیکته فعال شد. برای شروع، یک مدل زبان از بخش پایین دانلود کن.", "warning");
+  }
 }
 
 async function completeActivation() {
   const result = await within(background("activate").catch(() => false), 4000, null);
   const saved = await chrome.storage.local.get("enabled");
   enabled.checked = Boolean(result || saved.enabled);
-  if (enabled.checked) status.textContent = "آماده است. داخل یک فیلد کلیک کن و دیکته را شروع کن.";
-  else if (result === null) status.textContent = "مجوز ثبت شد. فعال‌سازی در پس‌زمینه ادامه دارد.";
-  else status.textContent = "فعال‌کردن دیکته انجام نشد. دوباره امتحان کن.";
+  if (enabled.checked) {
+    updateStatePill("on", "فعال");
+    await showReadyMessage();
+  } else if (result === null) {
+    updateStatePill("pending", "در انتظار");
+    showStatus("مجوز ثبت شد. فعال‌سازی در پس‌زمینه ادامه دارد.", "info");
+  } else {
+    updateStatePill("error", "خطا");
+    showStatus("فعال‌کردن دیکته انجام نشد. دوباره امتحان کن.", "error");
+  }
 }
 
 const saved = await chrome.storage.local.get(defaults);
+applyTheme(saved.theme);
 advance.checked = saved.advanceAfterDictation;
 key.textContent = storedHoldKey(saved, defaultHoldKey).holdLabel;
 enabled.checked = saved.enabled && await chrome.permissions.contains({ origins: sites });
 enabled.disabled = false;
+updateStatePill(enabled.checked ? "on" : "off", enabled.checked ? "فعال" : "غیرفعال");
+
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area !== "local" || !changes.enabled) return;
+  if (area !== "local") return;
+  if (changes.theme) applyTheme(changes.theme.newValue);
+  if (!changes.enabled) return;
   enabled.checked = Boolean(changes.enabled.newValue);
   if (enabled.checked) {
     enabled.disabled = false;
-    status.textContent = "آماده است. داخل یک فیلد کلیک کن و دیکته را شروع کن.";
+    updateStatePill("on", "فعال");
     micHelp.hidden = true;
+    void showReadyMessage();
+  } else {
+    updateStatePill("off", "غیرفعال");
   }
 });
 
 if (saved.activationPending && !enabled.checked) {
+  updateStatePill("pending", "در انتظار");
   void microphoneGrant().then(grant => {
     if (grant?.state === "granted") return completeActivation();
     if (saved.needsMicrophone && !enabled.checked) showMicrophoneHelp();
-  }).catch(error => console.error("TalkType activation:", error));
+  }).catch(error => {
+    console.error("TalkType activation:", error);
+    updateStatePill("error", "خطا");
+    showStatus("بررسی وضعیت فعال‌سازی انجام نشد.", "error");
+  });
 }
 
 enabled.addEventListener("change", async () => {
@@ -92,35 +215,44 @@ enabled.addEventListener("change", async () => {
   try {
     if (!requested) {
       await chrome.storage.local.set({ enabled: false, activationPending: false, needsMicrophone: false });
-      status.textContent = "";
+      updateStatePill("off", "غیرفعال");
+      showStatus("");
       return;
     }
-    status.textContent = "در حال بررسی مجوزها…";
+    updateStatePill("pending", "در حال بررسی…");
+    showStatus("در حال بررسی مجوزها…", "info");
     // Record the user's intent before Chrome can close this popup to ask for consent.
     const saveIntent = chrome.storage.local.set({ activationPending: true, needsMicrophone: false });
     const requestSites = chrome.permissions.request({ origins: sites });
     const permission = await within(Promise.all([saveIntent, requestSites]), 9000, null);
     if (!permission && !await chrome.permissions.contains({ origins: sites })) {
       enabled.checked = false;
-      status.textContent = "پس از تأیید مجوز Chrome، فعال‌سازی ادامه پیدا می‌کند.";
+      updateStatePill("pending", "در انتظار");
+      showStatus("پس از تأیید مجوز Chrome، فعال‌سازی ادامه پیدا می‌کند.", "info");
       return;
     }
     if (permission && !permission[1]) {
       await chrome.storage.local.set({ activationPending: false });
       enabled.checked = false;
-      status.textContent = "برای فعال‌کردن دیکته، دسترسی به صفحات را در Chrome تأیید کن.";
+      updateStatePill("off", "غیرفعال");
+      showStatus("برای فعال‌کردن دیکته، دسترسی به صفحات را در Chrome تأیید کن.", "warning");
       return;
     }
     const microphone = await microphoneAccess();
     if ((await chrome.storage.local.get("enabled")).enabled) {
       enabled.checked = true;
-      status.textContent = "آماده است. داخل یک فیلد کلیک کن و دیکته را شروع کن.";
+      updateStatePill("on", "فعال");
+      await showReadyMessage();
       return;
     }
     if (microphone !== "granted") {
       enabled.checked = false;
       if (microphone === "no-device") {
-        status.textContent = "میکروفونی پیدا نشد. آن را وصل کن و دوباره سوییچ را بزن.";
+        updateStatePill("error", "بدون میکروفون");
+        showStatus("میکروفونی پیدا نشد. آن را وصل کن و دوباره سوییچ را بزن.", "error");
+      } else if (microphone === "device-busy") {
+        updateStatePill("error", "میکروفون مشغول");
+        showStatus("میکروفون توسط برنامهٔ دیگری اشغال است یا در دسترس نیست.", "error");
       } else {
         await chrome.storage.local.set({ needsMicrophone: true });
         showMicrophoneHelp();
@@ -131,31 +263,45 @@ enabled.addEventListener("change", async () => {
   } catch (error) {
     console.error(error);
     enabled.checked = false;
-    status.textContent = "فعال‌کردن دیکته انجام نشد. دسترسی Chrome به میکروفون سیستم را بررسی کن.";
+    updateStatePill("error", "خطا");
+    showStatus("فعال‌کردن دیکته انجام نشد. دسترسی Chrome به میکروفون سیستم را بررسی کن.", "error");
   } finally {
     enabled.disabled = false;
   }
 });
 
+let copyResetTimer;
 copySettings.addEventListener("click", async () => {
   try {
     await navigator.clipboard.writeText(microphoneSettings);
     copySettings.textContent = "نشانی کپی شد";
+    clearTimeout(copyResetTimer);
+    copyResetTimer = setTimeout(() => {
+      copySettings.textContent = "کپی نشانی تنظیمات میکروفون";
+    }, 2400);
   } catch {
     settingsAddress.value = microphoneSettings;
     settingsAddress.hidden = false;
     settingsAddress.select();
+    showStatus("نشانی انتخاب شد. با کلید کپی آن را بردار.", "info");
   }
 });
 
-advance.addEventListener("change", () => void chrome.storage.local.set({ advanceAfterDictation: advance.checked }));
+advance.addEventListener("change", () => {
+  void chrome.storage.local.set({ advanceAfterDictation: advance.checked }).catch(() => {
+    advance.checked = !advance.checked;
+    showStatus("ذخیرهٔ تنظیم جابه‌جایی انجام نشد.", "error");
+  });
+});
+
 function setChoosing(value) {
   choosing = value;
   candidate = null;
   pressed.clear();
-  pick.textContent = choosing ? "انصراف" : "تغییر کلید";
+  pick.textContent = choosing ? "انصراف" : "تغییر";
+  keyCard.classList.toggle("is-choosing", choosing);
   keyHelp.hidden = !choosing;
-  status.textContent = "";
+  if (!choosing) showStatus("");
 }
 
 async function saveBinding(binding) {
@@ -164,10 +310,10 @@ async function saveBinding(binding) {
     await chrome.storage.local.set(binding);
     setChoosing(false);
     key.textContent = binding.holdLabel;
-    status.textContent = "کلید ذخیره شد. برای استفاده، همان کلید را نگه دار.";
+    showStatus("کلید ذخیره شد. برای استفاده، همان کلید را نگه دار.", "success");
   } catch (error) {
     console.error(error);
-    status.textContent = "ذخیرهٔ کلید انجام نشد. دوباره امتحان کن.";
+    showStatus("ذخیرهٔ کلید انجام نشد. دوباره امتحان کن.", "error");
   } finally {
     saving = false;
   }
@@ -192,18 +338,18 @@ window.addEventListener("keydown", event => {
   if (event.repeat) return;
   if (event.code === "Escape") {
     setChoosing(false);
-    status.textContent = pickerText.reserved;
+    showStatus(pickerText.reserved, "warning");
     return;
   }
 
   pressed.add(event.code);
   if (pressed.size > 1 || result.error) {
     candidate = null;
-    status.textContent = pickerText[pressed.size > 1 ? "combination" : result.error];
+    showStatus(pickerText[pressed.size > 1 ? "combination" : result.error], "warning");
     return;
   }
   candidate = result;
-  status.textContent = "کلید را رها کن تا ذخیره شود.";
+  showStatus("کلید را رها کن تا ذخیره شود.", "info");
 }, true);
 
 window.addEventListener("keyup", event => {
@@ -213,7 +359,7 @@ window.addEventListener("keyup", event => {
   const released = classifyKey(event);
   if (released.error) {
     candidate = null;
-    status.textContent = pickerText[released.error];
+    showStatus(pickerText[released.error], "warning");
     return;
   }
   event.preventDefault();
@@ -224,21 +370,27 @@ window.addEventListener("keyup", event => {
 window.addEventListener("blur", () => {
   candidate = null;
   pressed.clear();
-  if (choosing) status.textContent = "";
+  if (choosing) showStatus("");
 });
 
 const modelSettings = document.querySelector("#model-settings");
 const modelList = document.querySelector("#model-list");
 const modelStatus = document.querySelector("#model-status");
+const modelCountBadge = document.querySelector("#model-count-badge");
 const modelRows = new Map();
 const languageRow = document.querySelector("#dictation-language-row");
 const languagePicker = document.querySelector("#dictation-language");
 const languageHint = document.querySelector("#language-hint");
 let languageWrites = Promise.resolve();
 
+function showModelStatus(text) {
+  modelStatus.textContent = text || "";
+  modelStatus.hidden = !text;
+}
+
 function saveLanguageSettings(task) {
   languageWrites = languageWrites.then(task).catch(() => {
-    modelStatus.textContent = "ذخیرهٔ تنظیم زبان انجام نشد.";
+    showModelStatus("ذخیرهٔ تنظیم زبان انجام نشد.");
   }).then(() => refreshModels());
 }
 
@@ -247,14 +399,39 @@ languagePicker.addEventListener("change", () => {
   saveLanguageSettings(() => chrome.storage.local.set({ dictationLanguage: selected }));
 });
 
+const toPersianDigits = value => String(value).replace(/\d/g, d => "۰۱۲۳۴۵۶۷۸۹"[d]);
+
 for (const [language, { label, file }] of Object.entries(languages)) {
   const row = document.createElement("div");
   row.className = "model-row";
+
+  const top = document.createElement("div");
+  top.className = "model-row-top";
+
+  const meta = document.createElement("div");
+  meta.className = "model-meta";
+
+  const chip = document.createElement("span");
+  chip.className = "lang-chip";
+  chip.textContent = language.toUpperCase();
+  chip.setAttribute("aria-hidden", "true");
+
+  const textWrap = document.createElement("div");
+  textWrap.className = "model-text";
   const name = document.createElement("span");
-  name.textContent = `${label} · ${(files[file].size / 1e6).toFixed(1)} MB`;
+  name.className = "model-name";
+  name.textContent = label;
+  const size = document.createElement("span");
+  size.className = "model-size";
+  size.textContent = `${(files[file].size / 1e6).toFixed(1)} MB`;
+  textWrap.append(name, size);
+  meta.append(chip, textWrap);
+
   const button = document.createElement("button");
   button.type = "button";
+  button.className = "btn btn-soft";
   button.disabled = true;
+
   const actions = document.createElement("div");
   actions.className = "model-actions";
   const toggleLabel = document.createElement("label");
@@ -268,30 +445,56 @@ for (const [language, { label, file }] of Object.entries(languages)) {
   toggle.addEventListener("change", () => {
     const checked = toggle.checked;
     saveLanguageSettings(async () => {
-      const saved = await chrome.storage.local.get("disabledLanguages");
-      const disabled = new Set(Array.isArray(saved.disabledLanguages) ? saved.disabledLanguages : []);
+      const savedData = await chrome.storage.local.get("disabledLanguages");
+      const disabled = new Set(Array.isArray(savedData.disabledLanguages) ? savedData.disabledLanguages : []);
       if (checked) disabled.delete(language);
       else disabled.add(language);
       await chrome.storage.local.set({ disabledLanguages: [...disabled] });
     });
   });
   actions.append(toggleLabel, button);
-  row.append(name, actions);
+  top.append(meta, actions);
+
+  const progressTrack = document.createElement("div");
+  progressTrack.className = "progress-track";
+  progressTrack.hidden = true;
+  const progressFill = document.createElement("div");
+  progressFill.className = "progress-fill";
+  progressTrack.append(progressFill);
+
+  row.append(top, progressTrack);
   modelList.append(row);
-  modelRows.set(language, { button, toggle, toggleLabel });
+  modelRows.set(language, { row, button, toggle, toggleLabel, progressTrack, progressFill });
+
   button.onclick = async () => {
     button.disabled = true;
-    modelStatus.textContent = "";
+    showModelStatus("");
     try {
       const command = button.dataset.installed === "true" ? "remove-model" : "download-model";
       if (!await chrome.runtime.sendMessage({ to: "background", command, language })) {
-        modelStatus.textContent = "منتظر پایان عملیات مدل بمان و دوباره امتحان کن.";
+        showModelStatus("منتظر پایان عملیات مدل بمان و دوباره امتحان کن.");
       }
     } catch {
-      modelStatus.textContent = "عملیات مدل انجام نشد.";
+      showModelStatus("عملیات مدل انجام نشد. دوباره تلاش کن.");
     }
     await refreshModels();
   };
+}
+
+function renderJobProgress(job) {
+  for (const [code, { row, button, progressTrack, progressFill }] of modelRows) {
+    const ready = button.dataset.installed === "true";
+    const isJob = job?.language === code;
+    const isDownloading = isJob && job.command === "download-model";
+    row.classList.toggle("is-busy", isJob);
+    button.className = ready ? "btn btn-danger-ghost" : "btn btn-soft";
+    button.textContent = isJob
+      ? (isDownloading ? `${toPersianDigits(job.percent)}٪` : "در حال حذف…")
+      : (ready ? "حذف" : "دانلود");
+    button.disabled = Boolean(job);
+    progressTrack.hidden = !isDownloading;
+    if (isDownloading) progressFill.style.width = `${Math.max(2, Math.min(100, job.percent))}%`;
+  }
 }
 
 let modelRefresh = 0;
@@ -299,13 +502,20 @@ async function refreshModels(initial = false) {
   const revision = ++modelRefresh;
   try {
     const [installed, job, preferences] = await Promise.all([
-      installedModels(), chrome.runtime.sendMessage({ to: "background", command: "model-state" }),
+      installedModels(),
+      chrome.runtime.sendMessage({ to: "background", command: "model-state" }),
       chrome.storage.local.get(["disabledLanguages", "dictationLanguage"]),
     ]);
     if (revision !== modelRefresh) return;
     const active = activeLanguages(installed, preferences);
     const selected = dictationLanguage(installed, preferences);
     if (initial && (!installed.length || !selected)) modelSettings.open = true;
+    onboardingNote.hidden = installed.length > 0;
+
+    modelCountBadge.textContent = installed.length
+      ? `${toPersianDigits(installed.length)} نصب‌شده`
+      : "نصب نشده";
+
     languageRow.hidden = active.length < 2;
     const previousOptions = [...languagePicker.options].slice(1).map(option => option.value);
     if (previousOptions.join(",") !== active.join(",")) {
@@ -313,27 +523,29 @@ async function refreshModels(initial = false) {
       for (const code of active) languagePicker.add(new Option(languages[code].label, code));
     }
     languagePicker.value = selected ?? "";
-    languageHint.textContent = selected ? `دیکته به زبان ${languages[selected].label}`
+
+    const hint = selected ? `زبان فعلی دیکته: ${languages[selected].label}`
       : active.length ? "یک زبان برای شروع دیکته انتخاب کن."
-      : installed.length ? "یک زبان نصب‌شده را روشن کن." : "";
+      : installed.length ? "یکی از مدل‌های نصب‌شده را روشن کن." : "";
+    languageHint.textContent = hint;
+    languageHint.hidden = !hint;
+
     for (const [code, { button, toggle, toggleLabel }] of modelRows) {
       const ready = installed.includes(code);
       toggleLabel.hidden = !ready;
       toggle.checked = active.includes(code);
       button.dataset.installed = String(ready);
-      button.textContent = job?.language === code
-        ? (job.command === "download-model" ? `${job.percent}٪` : "در حال حذف…")
-        : (ready ? "حذف" : "دانلود");
-      button.disabled = Boolean(job);
     }
+    renderJobProgress(job);
   } catch {
-    modelStatus.textContent = "خواندن وضعیت مدل‌ها انجام نشد.";
+    showModelStatus("خواندن وضعیت مدل‌ها انجام نشد.");
   }
 }
 
 chrome.runtime.onMessage.addListener((message, sender) => {
   if (sender.id !== chrome.runtime.id || message.to !== "model-popup") return;
-  if (message.error) modelStatus.textContent = message.error;
-  void refreshModels();
+  if (message.error) showModelStatus(message.error);
+  if (message.job) renderJobProgress(message.job);
+  else void refreshModels();
 });
 void refreshModels(true);

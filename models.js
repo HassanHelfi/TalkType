@@ -36,6 +36,12 @@ export async function readModel(file) {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
+function modelError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
 export async function downloadModel(code, progress) {
   const cache = await caches.open(cacheName);
   const names = [vadFile, languages[code].file];
@@ -57,18 +63,37 @@ export async function downloadModel(code, progress) {
       report();
       continue;
     }
-    const response = await fetch(url, {
-      credentials: "omit", signal: AbortSignal.timeout(600000),
-    });
-    if (!response.ok || !response.body) throw new Error("Model download: " + response.status);
+    let response;
+    try {
+      response = await fetch(url, {
+        credentials: "omit", signal: AbortSignal.timeout(600000),
+      });
+    } catch (cause) {
+      if (cause?.name === "TimeoutError" || cause?.name === "AbortError") {
+        throw modelError("timeout", "Model download timed out");
+      }
+      throw modelError("network", cause?.message || "Network error during model download");
+    }
+    if (!response.ok || !response.body) {
+      throw modelError("http", "Model download: " + response.status);
+    }
     const data = new Uint8Array(size);
     const reader = response.body.getReader();
     let offset = 0;
     try {
       while (true) {
-        const { done, value } = await reader.read();
+        let chunk;
+        try {
+          chunk = await reader.read();
+        } catch (cause) {
+          if (cause?.name === "TimeoutError" || cause?.name === "AbortError") {
+            throw modelError("timeout", "Model download timed out");
+          }
+          throw modelError("network", cause?.message || "Connection interrupted");
+        }
+        const { done, value } = chunk;
         if (done) break;
-        if (offset + value.length > size) throw new Error("Unexpected model size");
+        if (offset + value.length > size) throw modelError("integrity", "Unexpected model size");
         data.set(value, offset);
         offset += value.length;
         received += value.length;
@@ -77,11 +102,18 @@ export async function downloadModel(code, progress) {
     } finally {
       await reader.cancel().catch(() => {});
     }
-    if (offset !== size) throw new Error("Incomplete model download");
+    if (offset !== size) throw modelError("network", "Incomplete model download");
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
     const actual = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
-    if (actual !== sha256) throw new Error("Model integrity check failed");
-    await cache.put(url, new Response(data));
+    if (actual !== sha256) throw modelError("integrity", "Model integrity check failed");
+    try {
+      await cache.put(url, new Response(data));
+    } catch (cause) {
+      if (cause?.name === "QuotaExceededError") {
+        throw modelError("quota", "Storage quota exceeded");
+      }
+      throw cause;
+    }
   }
 }
 
