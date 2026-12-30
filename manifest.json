@@ -29,7 +29,20 @@
     "48": "assets/mic-48.png",
     "128": "assets/mic-128.png"
   },
+  "homepage_url": "https://github.com/HassanHelfi/TalkType",
   "content_security_policy": {
-    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; connect-src 'self' https://raw.githubusercontent.com;"
-  }
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; connect-src 'self' https://raw.githubusercontent.com https://api.github.com;"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "assets/fonts/Vazirmatn-Variable.ttf"
+      ],
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "use_dynamic_url": true
+    }
+  ]
 }

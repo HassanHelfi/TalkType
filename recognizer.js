@@ -25,7 +25,8 @@ function put(bytes) {
 function readString(pointer) {
   if (!pointer) return "";
   const bytes = new Uint8Array(engine.memory.buffer, pointer);
-  return decoder.decode(bytes.subarray(0, bytes.indexOf(0)));
+  const end = bytes.indexOf(0);
+  return decoder.decode(end === -1 ? bytes : bytes.subarray(0, end));
 }
 
 async function load(code) {
@@ -43,11 +44,14 @@ async function load(code) {
   const asr = put(modelBytes);
   const vad = put(vadBytes);
   const error = put(new Uint8Array(512));
-  model = engine.tinyasr_load(asr, modelBytes.length, vad, vadBytes.length, error, 512);
-  engine.tinyasr_dealloc(asr, modelBytes.length);
-  engine.tinyasr_dealloc(vad, vadBytes.length);
-  if (!model) throw new Error(readString(error) || "TinyASR model did not load");
-  engine.tinyasr_dealloc(error, 512);
+  try {
+    model = engine.tinyasr_load(asr, modelBytes.length, vad, vadBytes.length, error, 512);
+    if (!model) throw new Error(readString(error) || "TinyASR model did not load");
+  } finally {
+    engine.tinyasr_dealloc(asr, modelBytes.length);
+    engine.tinyasr_dealloc(vad, vadBytes.length);
+    engine.tinyasr_dealloc(error, 512);
+  }
   pcm = engine.tinyasr_alloc(640 * Float32Array.BYTES_PER_ELEMENT);
   modelLanguage = code;
 }
@@ -71,10 +75,13 @@ async function start(id, code) {
   const error = put(new Uint8Array(512));
   const language = new TextEncoder().encode(code + "\0");
   const lang = put(language);
-  session = engine.tinyasr_session_new(model, lang, engine.tinyasr_clock(), 4, 0, error, 512);
-  engine.tinyasr_dealloc(lang, language.length);
-  if (!session) throw new Error(readString(error) || "TinyASR session did not start");
-  engine.tinyasr_dealloc(error, 512);
+  try {
+    session = engine.tinyasr_session_new(model, lang, engine.tinyasr_clock(), 4, 0, error, 512);
+    if (!session) throw new Error(readString(error) || "TinyASR session did not start");
+  } finally {
+    engine.tinyasr_dealloc(lang, language.length);
+    engine.tinyasr_dealloc(error, 512);
+  }
   sessionId = id;
 }
 
