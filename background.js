@@ -346,7 +346,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     try { senderOrigin = sender.origin || (sender.url ? new URL(sender.url).origin : ""); } catch {}
     const valid = sender.frameId > 0 &&
       senderOrigin === "https://docs.google.com" &&
-      /^https:\/\/docs\.google\.com\/(?:document|spreadsheets)\/(?:u\/\d+\/)?d\/[^/]+/.test(url ?? "");
+      /^https:\/\/docs\.google\.com\/(?:document|spreadsheets|presentation|drawings)\/(?:u\/\d+\/)?d\/[^/]+/.test(url ?? "");
     if (message.command === "workspace-context" || !valid || !sender.tab.active ||
         !["start", "stop", "cancel", "tap", "double-tap", "escape"].includes(message.action)) {
       reply(valid && message.command === "workspace-context");

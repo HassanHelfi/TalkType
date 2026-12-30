@@ -23,7 +23,7 @@
   - Upstream source and releases are tracked directly at [`HassanHelfi/TalkType`](https://github.com/HassanHelfi/TalkType).
   - Click **بررسی آپدیت** in the popup to check GitHub Releases on demand (no automatic background network calls; falls back to `manifest.json` if no formal release exists).
 - **100% offline dictation:** Bundled local `Vazirmatn` variable font (`assets/fonts/Vazirmatn-Variable.ttf`), crisp vector icons, and local WebAssembly engine — internet is only used when you explicitly download a model or click **بررسی آپدیت**.
-- **Google Docs & Sheets support:** Live text renders inside a themed floating copy panel with one-click copy (no debugger permission or Google login required).
+- **Google Workspace (Docs, Sheets, Slides & Drawings) support:** Live preview shows in a themed bottom panel; after stopping, final text is pasted directly at the cursor/cell (without replacing your system clipboard). If direct paste is unavailable, the copy panel opens automatically.
 - **Actionable error handling:** Clear, localized error banners and toasts for microphone permissions, missing/busy microphone devices, network/timeout/quota/integrity download failures, and field changes.
 - **Custom physical shortcut picker:** Bind any Latin letter (`A–Z`) with built-in protection against reserved, combination, and non-ASCII keys.
 - **Optional auto-advance:** Move focus to the next editable field after dictation completes.

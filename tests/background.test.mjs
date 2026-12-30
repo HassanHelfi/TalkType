@@ -142,6 +142,21 @@ test("workspace-key accepts same-origin docs.google.com iframe", async () => {
   assert.equal(tabMessages[0].msg.frameId, 5);
 });
 
+test("workspace-key accepts Google Slides presentation URLs from docs.google.com iframe", async () => {
+  tabMessages.length = 0;
+  tabMessageHandler = async () => true;
+  const sender = {
+    id: "test-id",
+    frameId: 7,
+    origin: "https://docs.google.com",
+    url: "https://docs.google.com/presentation/d/xyz/frame",
+    tab: { id: 11, active: true, url: "https://docs.google.com/presentation/d/xyz/edit" },
+  };
+  const ok = await sendBg({ to: "background", command: "workspace-key", action: "start" }, sender);
+  assert.equal(ok, true);
+  assert.equal(tabMessages.length, 1);
+});
+
 test("slow preview does not block cancel command on control queue", async () => {
   audioMessages.length = 0;
   tabMessages.length = 0;

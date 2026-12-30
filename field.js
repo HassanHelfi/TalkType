@@ -4,9 +4,10 @@
 
   const lifetime = new AbortController();
   const { signal } = lifetime;
-  const workspacePage = window === window.top &&
-    location.origin === "https://docs.google.com" &&
-    /^\/(?:document|spreadsheets)\/(?:u\/\d+\/)?d\/[^/]+/.test(location.pathname);
+  const workspaceEditor = window === window.top && location.origin === "https://docs.google.com"
+    ? /^\/(document|spreadsheets|presentation|drawings)\/(?:u\/\d+\/)?d\/[^/]+/.exec(location.pathname)?.[1]
+    : null;
+  const sheetsPage = workspaceEditor === "spreadsheets";
   const doubleTapMs = 350;
   const clickMs = 300;
   const resultWatchdogMs = 35000;
@@ -17,6 +18,7 @@
   let panelDot;
   let panelHelp;
   let panelText;
+  let panelActions;
   let copyButton;
   let closeButton;
   let languageBadge;
@@ -249,6 +251,10 @@
       void send("workspace-key", "", { action: cancel ? "cancel" : "stop" }).catch(() => {});
       return;
     }
+    if (!cancel && target?.workspace) {
+      target.destination = workspaceDestination();
+      panelHelp.textContent = "در حال نهایی‌کردن متن…";
+    }
     iconState = "processing";
     refreshIcon();
     clearTimeout(resultWatchdog);
@@ -267,14 +273,11 @@
     clearTimeout(resultWatchdog);
     resultWatchdog = undefined;
     if (hold?.key === key) hold = null;
-    const { copyMode } = target;
     target = null;
     stopTap = null;
-    if (copyMode && !panelText.value.trim()) {
-      panel.hidden = true;
-    }
     if (panel) {
       panelDot.dataset.active = "false";
+      if (panelActions.hidden) panel.hidden = true;
       copyButton.disabled = !panelText.value.trim();
       closeButton.disabled = false;
     }
@@ -333,7 +336,7 @@
     }
     const element = editingTarget();
     if (event.isComposing || event.code !== settings.holdCode ||
-        (!workspacePage && !workspaceChild && !canDictate(element))) return;
+        (!workspaceEditor && !workspaceChild && !canDictate(element))) return;
     if (!hold && anotherModifier(event)) return;
 
     if (!isModifier(event.code)) {
@@ -351,7 +354,7 @@
     }
     const timer = setTimeout(() => {
       pendingHold = null;
-      if (workspacePage || workspaceChild || editingTarget() === element) press(modifier);
+      if (workspaceEditor || workspaceChild || editingTarget() === element) press(modifier);
     }, 160);
     pendingHold = { source: modifier, timer };
   }, { capture: true, signal });
@@ -387,7 +390,7 @@
   document.addEventListener("focusin", resumeField, { signal });
   document.addEventListener("focusout", () => {
     queueMicrotask(() => {
-      if (target && !target.copyMode && editingTarget() !== target.element) abandon();
+      if (target && !target.workspace && editingTarget() !== target.element) abandon();
       refreshIcon();
     });
   }, { signal });
@@ -647,7 +650,10 @@
       .copy-panel textarea:focus {
         border-color:var(--tt-accent);box-shadow:0 0 0 3px var(--tt-soft);
       }
+      .copy-panel[data-preview] { pointer-events:none }
+      .copy-panel[data-preview] textarea { resize:none;margin-bottom:0 }
       .copy-actions { display:flex;gap:7px }
+      .copy-actions[hidden] { display:none }
       .copy-actions button {
         appearance:none;cursor:pointer;border-radius:10px;padding:7px 12px;
         font:600 12px/1.3 var(--tt-font);border:1px solid transparent;
@@ -702,7 +708,7 @@
     panel = document.createElement("section");
     panel.className = "copy-panel";
     panel.hidden = true;
-    panel.setAttribute("aria-label", "متن دیکته برای کپی");
+    panel.setAttribute("aria-label", "متن دیکتهٔ TalkType");
 
     const header = document.createElement("div");
     header.className = "copy-header";
@@ -717,7 +723,6 @@
     titleText.dir = "ltr";
     title.append(panelDot, titleText);
     header.append(title);
-
     panelHelp = document.createElement("p");
     panelText = document.createElement("textarea");
     panelText.readOnly = true;
@@ -733,11 +738,11 @@
     closeButton.type = "button";
     closeButton.className = "btn-close";
     closeButton.textContent = "بستن";
-    const actions = document.createElement("div");
-    actions.className = "copy-actions";
+    panelActions = document.createElement("div");
+    panelActions.className = "copy-actions";
     for (const button of [copyButton, closeButton]) {
       button.addEventListener("pointerdown", event => event.preventDefault(), { signal });
-      actions.append(button);
+      panelActions.append(button);
     }
     let copiedTimer;
     copyButton.addEventListener("click", async event => {
@@ -755,18 +760,24 @@
       }
     }, { signal });
     closeButton.addEventListener("click", () => { panel.hidden = true; }, { signal });
-    panel.append(header, panelHelp, panelText, actions);
+    panel.append(header, panelHelp, panelText, panelActions);
     shadow.append(panel);
     document.documentElement.append(panelHost);
   }
 
-  function showPanel(text, help) {
-    if (!panel) makeCopyPanel();
-    panelDot.dataset.active = String(Boolean(target));
-    panelHelp.textContent = help;
+  function writePanelText(text) {
     panelText.value = text;
     panelText.scrollTop = panelText.scrollHeight;
-    copyButton.disabled = closeButton.disabled = Boolean(target);
+  }
+
+  function showPanel(text, help, previewing = false) {
+    if (!panel) makeCopyPanel();
+    panelDot.dataset.active = String(previewing || Boolean(target));
+    panelHelp.textContent = help;
+    writePanelText(text);
+    panel.toggleAttribute("data-preview", previewing);
+    panelActions.hidden = previewing;
+    panelText.tabIndex = previewing ? -1 : 0;
     panel.hidden = false;
   }
 
@@ -785,8 +796,8 @@
         return;
       }
 
-      if (workspacePage || workspaceChild) {
-        if (!disabledHere && workspacePage && (settings.showFieldIcon || activeSession || noticeVisible)) {
+      if (workspaceEditor || workspaceChild) {
+        if (!disabledHere && workspaceEditor && (settings.showFieldIcon || activeSession || noticeVisible)) {
           if (!iconHost) makeIcon();
           iconHost.style.display = "block";
           iconHost.style.left = iconHost.style.top = "";
@@ -799,8 +810,7 @@
         }
         return;
       }
-
-      const recording = target && (hold?.latched || target.copyMode);
+      const recording = target && hold?.latched;
       const wantPinnedOnly = !settings.showFieldIcon;
       if (wantPinnedOnly) {
         iconFollowsField = false;
@@ -811,7 +821,7 @@
 
       const element = recording ? target.element : editingTarget();
       iconFollowsField = !disabledHere && canDictate(element);
-      const bounds = iconFollowsField && !(recording && (target.copyMode || !element.isConnected))
+      const bounds = iconFollowsField && !(recording && !element.isConnected)
         ? element.getBoundingClientRect() : null;
       if (!bounds || bounds.width < 72 || bounds.height < 22 || bounds.bottom < 0 ||
           bounds.top >= innerHeight || bounds.right < 0 || bounds.left >= innerWidth) {
@@ -891,10 +901,10 @@
   function capture(key) {
     const element = editingTarget();
     const session = { key, element, text: "", committed: "" };
-    if (workspacePage) {
+    if (workspaceEditor && (sheetsPage || workspaceEditor === "document" || !canDictate(element))) {
       if (!iconHost) makeIcon();
-      target = { ...session, copyMode: true };
-      showPanel("", "متن را کپی کن و در سند یا سلول بچسبان.");
+      target = { ...session, workspace: true };
+      showPanel("", "در حال آماده‌سازی…", true);
       return true;
     }
     if (isTextField(element) && !element.readOnly && !element.matches(":disabled")) {
@@ -981,7 +991,7 @@
     if (!selection || selection.rangeCount !== 1) return null;
     const { startContainer, startOffset, endContainer, endOffset } = selection.getRangeAt(0);
     if (!element.contains(startContainer) || !element.contains(endContainer)) return null;
-    const prefix = document.createRange();
+    const prefix = element.ownerDocument.createRange();
     prefix.selectNodeContents(element);
     prefix.setEnd(startContainer, startOffset);
     const start = prefix.toString().length;
@@ -1086,12 +1096,6 @@
   }
 
   async function apply(session, text) {
-    if (session.copyMode) {
-      panelText.value = text;
-      panelText.scrollTop = panelText.scrollHeight;
-      session.text = text;
-      return true;
-    }
     if (!session.element.isConnected || editingTarget() !== session.element) return false;
     return session.rich ? applyEditor(session, text) : applyTextField(session, text);
   }
@@ -1109,14 +1113,18 @@
 
   async function preview(session, text) {
     session.pending = text;
-    if (!session.copyMode && session.continuous && session.element.isConnected && !fieldFocused(session)) return;
+    if (session.workspace) {
+      writePanelText(text);
+      return;
+    }
+    if (session.continuous && session.element.isConnected && !fieldFocused(session)) return;
     if (await apply(session, text)) session.pending = null;
   }
 
   function resumeField() {
     refreshIcon();
     const session = target;
-    if (!session?.pending || !session.continuous || !fieldFocused(session)) return;
+    if (!session?.pending || session.workspace || !session.continuous || !fieldFocused(session)) return;
     void enqueue(session, async () => {
       if (target === session && session.pending && fieldFocused(session)) await preview(session, session.pending);
     }).catch(error => {
@@ -1124,10 +1132,75 @@
     });
   }
 
+  function workspaceDestination() {
+    if (document.hidden || !document.hasFocus()) return null;
+
+    const active = editingTarget();
+    let editor;
+    let cell;
+    if (sheetsPage) {
+      const richEditor = document.querySelector("#waffle-rich-text-editor");
+      const editingCell = active?.isContentEditable && richEditor?.contains(active);
+      if (!editingCell && (canDictate(active) || active?.closest("button, [role=button], [role=menuitem]"))) {
+        return null;
+      }
+      editor = editingCell ? active : richEditor ?? active?.closest("#waffle-grid-container, .grid-container, [role=grid]");
+      cell = document.querySelector("#t-name-box input, input#t-name-box")?.value;
+    } else {
+      const frame = document.activeElement;
+      if (!frame?.matches("iframe.docs-texteventtarget-iframe")) return null;
+      const frameDocument = frame.contentDocument;
+      const frameEditor = frameDocument?.activeElement;
+      editor = frameEditor?.isContentEditable ? frameEditor
+        : frameEditor === frameDocument?.body && frameDocument?.querySelector("[contenteditable=true]");
+    }
+    if (!editor?.isConnected) return null;
+    const selection = editor.isContentEditable ? selectionOffsets(editor, editorSelection(editor)) : null;
+    const text = editor.isContentEditable ? editor.textContent : null;
+    return { active, editor, cell, selection, text };
+  }
+
+  function pasteIntoWorkspace(destination, text) {
+    if (!destination) return false;
+    const current = workspaceDestination();
+    if (!current || current.active !== destination.active || current.editor !== destination.editor ||
+        current.cell !== destination.cell || current.text !== destination.text ||
+        current.selection?.start !== destination.selection?.start ||
+        current.selection?.end !== destination.selection?.end) return false;
+
+    const { editor } = current;
+    // The Workspace app handles the paste. Use one event and never replace the system clipboard.
+    const view = editor.ownerDocument.defaultView;
+    const clipboardData = new view.DataTransfer();
+    clipboardData.setData("text/plain", sheetsPage ? text.replace(/[\r\n]+/g, " ") : text);
+    const paste = new view.ClipboardEvent("paste", {
+      clipboardData, bubbles: true, cancelable: true, composed: true,
+    });
+    editor.dispatchEvent(paste);
+    return paste.defaultPrevented || (current.text !== null && editor.textContent !== current.text);
+  }
+
+  function finishWorkspace(session, text) {
+    if (!text.trim()) {
+      finishLocally(session.key, "گفتاری تشخیص داده نشد.", "info");
+      return true;
+    }
+    let inserted = false;
+    try {
+      inserted = pasteIntoWorkspace(session.destination, text);
+    } catch (error) {
+      console.warn("TalkType could not paste into Google Workspace:", error);
+    }
+    if (!inserted) showPanel(text, "متن را کپی کن و در سند یا سلول بچسبان.");
+    finishLocally(session.key, inserted ? "متن به سند فرستاده شد." : "متن برای کپی آماده است.", "success");
+    return true;
+  }
+
   async function finish(session, message) {
     const { text } = message;
+    if (session.workspace) return finishWorkspace(session, text);
     session.pending = text;
-    if (!session.copyMode && session.continuous && session.element.isConnected &&
+    if (session.continuous && session.element.isConnected &&
         editingTarget() !== session.element) session.element.focus({ preventScroll: true });
     const accepted = await apply(session, text);
     if (target !== session) return false;
@@ -1138,12 +1211,9 @@
     if (!accepted) {
       status = "متن نهایی در این فیلد درج نشد.";
       kind = "error";
-    } else if (session.copyMode && text) {
-      status = "متن برای کپی آماده است.";
-      kind = "success";
     }
     finishLocally(message.key, status, kind);
-    if (accepted && !session.copyMode && message.advance && settings.advanceAfterDictation && settings.enabled &&
+    if (accepted && message.advance && settings.advanceAfterDictation && settings.enabled &&
         editingTarget() === session.element) {
       focusNext(session.element);
     }
@@ -1161,11 +1231,15 @@
     if (message.command !== "notice") return false;
     if (message.state === "cancelled") {
       const kept = session.committed;
-      if (kept !== session.text) await apply(session, kept);
+      if (!session.workspace && kept !== session.text) await apply(session, kept);
       finishLocally(message.key, message.text, "info");
     } else if (message.state === "error") {
       // The live text is all that is left of the speech, so keep it.
-      if (session.pending && await apply(session, session.pending)) session.pending = null;
+      if (session.workspace) {
+        if (session.pending?.trim()) showPanel(session.pending, "متن تشخیص‌داده‌شده را کپی کن.");
+      } else if (session.pending && await apply(session, session.pending)) {
+        session.pending = null;
+      }
       finishLocally(message.key, message.text, "error");
     } else {
       iconState = message.state;
@@ -1173,6 +1247,8 @@
       if (message.state === "processing" && hold?.key === message.key) hold = null;
       if (message.language) session.language = message.language;
       refreshIcon();
+      if (session.workspace && message.state === "recording" && hold) panelHelp.textContent = "در حال ضبط";
+      if (session.workspace && message.state === "processing") panelHelp.textContent = "در حال نهایی‌کردن متن…";
       if (message.state === "recording") showRecording();
       else show(message.text, true);
     }
@@ -1181,7 +1257,7 @@
 
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (!extensionAvailable() || message.to !== "page" || sender.id !== chrome.runtime.id) return;
-    if (message.command === "workspace-key" && workspacePage) {
+    if (message.command === "workspace-key" && workspaceEditor) {
       if (siteDisabled()) {
         reply(false);
         return;

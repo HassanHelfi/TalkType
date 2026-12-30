@@ -95,7 +95,7 @@ let candidate;
 const pressed = new Set();
 
 keyHelp.textContent = pickerText.instruction;
-let currentVersion = "0.8.1";
+let currentVersion = "0.8.3";
 try {
   const version = chrome.runtime.getManifest?.().version;
   if (version) {
