@@ -1,6 +1,7 @@
 import { dictationLanguage, installedModels, languages } from "./models.js";
 import { defaultBindingFor, storedHoldKey } from "./key-rules.js";
 import { within } from "./deadline.js";
+import { isHostDisabled } from "./updates.js";
 
 const offscreenUrl = chrome.runtime.getURL("offscreen.html");
 const sites = ["http://*/*", "https://*/*"];
@@ -151,14 +152,17 @@ async function resumeActivation() {
 }
 
 async function start(target, tab) {
-  const { enabled = false, ...languageSettings } = await chrome.storage.local.get(["enabled", "disabledLanguages", "dictationLanguage"]);
-  if (!enabled || !tab.active) return false;
+  const { enabled = false, disabledHosts = [], ...languageSettings } =
+    await chrome.storage.local.get(["enabled", "disabledLanguages", "dictationLanguage", "disabledHosts"]);
+  if (!enabled || !tab.active || isHostDisabled(tab.url, disabledHosts)) return false;
   await ensureOffscreen();
   const [freshSettings, freshTab] = await Promise.all([
-    chrome.storage.local.get("enabled"),
+    chrome.storage.local.get(["enabled", "disabledHosts"]),
     chrome.tabs.get(target.tabId).catch(() => null),
   ]);
-  if (!freshSettings.enabled || !freshTab?.active) return false;
+  if (!freshSettings.enabled || !freshTab?.active || isHostDisabled(freshTab.url, freshSettings.disabledHosts)) {
+    return false;
+  }
   if (await audio("state")) return "busy";
   return Boolean(await audio("start", target, { languageSettings }));
 }
@@ -265,6 +269,18 @@ chrome.permissions.onRemoved.addListener(({ origins }) => {
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
   if (changes.activationPending?.newValue) void queueActivation(resumeActivation);
+  if (changes.disabledHosts) {
+    const disabledHosts = Array.isArray(changes.disabledHosts.newValue) ? changes.disabledHosts.newValue : [];
+    if (disabledHosts.length) {
+      serialize(async () => {
+        if (!await offscreenExists()) return;
+        const running = await audio("state");
+        if (!running) return;
+        const tab = await chrome.tabs.get(running.target.tabId).catch(() => null);
+        if (tab && isHostDisabled(tab.url, disabledHosts)) await audio("cancel", running.target);
+      });
+    }
+  }
   if (changes.enabled) {
     const enabled = Boolean(changes.enabled.newValue);
     void setToolbarIcon(enabled).catch(error => console.error("TalkType toolbar:", error));

@@ -2,9 +2,29 @@ import { activeLanguages, dictationLanguage, installedModels, languages } from "
 import { files } from "./model-files.js";
 import { classifyKey, defaultBindingFor, pickerText, storedHoldKey } from "./key-rules.js";
 import { within } from "./deadline.js";
+import {
+  ENGINE_LICENSE_URL,
+  REPO_URL,
+  checkForUpdates,
+  describeUpdateError,
+  isHostDisabled,
+  normalizeHost,
+  safeRepoUrl,
+} from "./updates.js";
 
 const enabled = document.querySelector("#enabled");
+const showFieldIcon = document.querySelector("#show-field-icon");
+const siteDisabledRow = document.querySelector("#site-disabled-row");
+const siteDisabled = document.querySelector("#site-disabled");
+const currentSiteLabel = document.querySelector("#current-site-label");
+const clearDisabledSites = document.querySelector("#clear-disabled-sites");
 const advance = document.querySelector("#advance");
+const checkUpdatesBtn = document.querySelector("#check-updates");
+const updateStatusRow = document.querySelector("#update-status-row");
+const updateStatusText = document.querySelector("#update-status-text");
+const updateLink = document.querySelector("#update-link");
+const repoLink = document.querySelector("#repo-link");
+const engineLicenseLink = document.querySelector("#engine-license-link");
 const key = document.querySelector("#key");
 const keyCard = document.querySelector("#key-card");
 const pick = document.querySelector("#pick");
@@ -59,6 +79,9 @@ const defaults = {
   enabled: false,
   ...defaultHoldKey,
   advanceAfterDictation: false,
+  showFieldIcon: true,
+  disabledHosts: [],
+  lastUpdateCheck: null,
   activationPending: false,
   needsMicrophone: false,
   theme: "aurora",
@@ -72,10 +95,16 @@ let candidate;
 const pressed = new Set();
 
 keyHelp.textContent = pickerText.instruction;
+let currentVersion = "0.8.1";
 try {
   const version = chrome.runtime.getManifest?.().version;
-  if (version) versionLabel.textContent = `v${version}`;
+  if (version) {
+    currentVersion = version;
+    versionLabel.textContent = `v${version}`;
+  }
 } catch {}
+repoLink.href = REPO_URL;
+engineLicenseLink.href = ENGINE_LICENSE_URL;
 
 function applyTheme(name) {
   const theme = normalizeTheme(name);
@@ -176,23 +205,101 @@ async function completeActivation() {
 const saved = await chrome.storage.local.get(defaults);
 applyTheme(saved.theme);
 advance.checked = saved.advanceAfterDictation;
+showFieldIcon.checked = saved.showFieldIcon !== false;
 key.textContent = storedHoldKey(saved, defaultHoldKey).holdLabel;
 enabled.checked = saved.enabled && await chrome.permissions.contains({ origins: sites });
 enabled.disabled = false;
-updateStatePill(enabled.checked ? "on" : "off", enabled.checked ? "فعال" : "غیرفعال");
+
+let activeHost = "";
+let disabledHosts = Array.isArray(saved.disabledHosts) ? saved.disabledHosts : [];
+
+function syncSitePill() {
+  if (!enabled.checked) {
+    updateStatePill("off", "غیرفعال");
+  } else if (activeHost && isHostDisabled(activeHost, disabledHosts)) {
+    updateStatePill("off", "غیرفعال در این سایت");
+  } else {
+    updateStatePill("on", "فعال");
+  }
+}
+
+const toPersianDigits = value => String(value).replace(/\d/g, d => "۰۱۲۳۴۵۶۷۸۹"[d]);
+
+function renderDisabledSites() {
+  const count = disabledHosts.length;
+  clearDisabledSites.hidden = count === 0;
+  if (count > 0) {
+    clearDisabledSites.textContent = `فعال‌سازی همهٔ سایت‌ها (${toPersianDigits(count)})`;
+  }
+  if (activeHost) {
+    siteDisabledRow.hidden = false;
+    currentSiteLabel.textContent = activeHost;
+    siteDisabled.checked = isHostDisabled(activeHost, disabledHosts);
+  } else {
+    siteDisabledRow.hidden = true;
+  }
+}
+
+async function detectActiveHost() {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    activeHost = normalizeHost(tab?.url);
+  } catch {
+    activeHost = "";
+  }
+  renderDisabledSites();
+  syncSitePill();
+}
+
+function renderUpdateResult(result) {
+  if (!result) {
+    updateStatusRow.hidden = true;
+    updateLink.hidden = true;
+    return;
+  }
+  updateStatusRow.hidden = false;
+  if (result.status === "update-available") {
+    updateStatusRow.dataset.kind = "warning";
+    updateStatusText.textContent = `نسخهٔ جدید موجود است: v${result.latestVersion}`;
+    updateLink.href = safeRepoUrl(result.url);
+    updateLink.hidden = false;
+  } else if (result.status === "up-to-date") {
+    updateStatusRow.dataset.kind = "success";
+    updateStatusText.textContent = `به‌روز است (v${currentVersion}).`;
+    updateLink.hidden = true;
+  } else if (result.status === "ahead") {
+    updateStatusRow.dataset.kind = "info";
+    updateStatusText.textContent = `نسخهٔ فعلی (v${currentVersion}) جدیدتر از انتشار GitHub است.`;
+    updateLink.hidden = true;
+  } else {
+    updateStatusRow.hidden = true;
+    updateLink.hidden = true;
+  }
+}
+
+syncSitePill();
+renderDisabledSites();
+if (saved.lastUpdateCheck) renderUpdateResult(saved.lastUpdateCheck);
+void detectActiveHost();
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
   if (changes.theme) applyTheme(changes.theme.newValue);
+  if (changes.showFieldIcon) showFieldIcon.checked = changes.showFieldIcon.newValue !== false;
+  if (changes.disabledHosts) {
+    disabledHosts = Array.isArray(changes.disabledHosts.newValue) ? changes.disabledHosts.newValue : [];
+    renderDisabledSites();
+    syncSitePill();
+  }
   if (!changes.enabled) return;
   enabled.checked = Boolean(changes.enabled.newValue);
   if (enabled.checked) {
     enabled.disabled = false;
-    updateStatePill("on", "فعال");
+    syncSitePill();
     micHelp.hidden = true;
     void showReadyMessage();
   } else {
-    updateStatePill("off", "غیرفعال");
+    syncSitePill();
   }
 });
 
@@ -284,6 +391,78 @@ copySettings.addEventListener("click", async () => {
     settingsAddress.hidden = false;
     settingsAddress.select();
     showStatus("نشانی انتخاب شد. با کلید کپی آن را بردار.", "info");
+  }
+});
+
+showFieldIcon.addEventListener("change", () => {
+  const show = showFieldIcon.checked;
+  void chrome.storage.local.set({ showFieldIcon: show }).then(() => {
+    showStatus(show
+      ? "دکمه کنار فیلدهای متنی نمایش داده می‌شود."
+      : "دکمهٔ کنار فیلدها پنهان شد. با کلید دیکته کار کن.", "info");
+  }).catch(() => {
+    showFieldIcon.checked = !show;
+    showStatus("ذخیرهٔ تنظیم نمایش دکمه انجام نشد.", "error");
+  });
+});
+
+siteDisabled.addEventListener("change", () => {
+  if (!activeHost) return;
+  const shouldDisable = siteDisabled.checked;
+  const previous = [...disabledHosts];
+  const next = new Set(previous.map(normalizeHost).filter(Boolean));
+  if (shouldDisable) next.add(activeHost);
+  else next.delete(activeHost);
+  disabledHosts = [...next];
+  syncSitePill();
+  void chrome.storage.local.set({ disabledHosts }).then(() => {
+    renderDisabledSites();
+    showStatus(shouldDisable
+      ? `TalkType روی ${activeHost} غیرفعال شد.`
+      : `TalkType روی ${activeHost} دوباره فعال شد.`, "info");
+  }).catch(() => {
+    disabledHosts = previous;
+    renderDisabledSites();
+    syncSitePill();
+    showStatus("ذخیرهٔ تنظیم این سایت انجام نشد.", "error");
+  });
+});
+
+clearDisabledSites.addEventListener("click", () => {
+  const previous = [...disabledHosts];
+  disabledHosts = [];
+  syncSitePill();
+  void chrome.storage.local.set({ disabledHosts: [] }).then(() => {
+    renderDisabledSites();
+    showStatus("TalkType روی تمام سایت‌ها دوباره فعال شد.", "success");
+  }).catch(() => {
+    disabledHosts = previous;
+    renderDisabledSites();
+    syncSitePill();
+    showStatus("به‌روزرسانی لیست سایت‌ها انجام نشد.", "error");
+  });
+});
+
+checkUpdatesBtn.addEventListener("click", async () => {
+  checkUpdatesBtn.disabled = true;
+  checkUpdatesBtn.textContent = "در حال بررسی…";
+  updateStatusRow.hidden = false;
+  updateStatusRow.dataset.kind = "info";
+  updateStatusText.textContent = "در حال بررسی آخرین نسخه در GitHub…";
+  updateLink.hidden = true;
+  try {
+    const result = await checkForUpdates(currentVersion);
+    renderUpdateResult(result);
+    void chrome.storage.local.set({ lastUpdateCheck: result }).catch(() => {});
+  } catch (error) {
+    console.error("TalkType update check:", error);
+    updateStatusRow.hidden = false;
+    updateStatusRow.dataset.kind = "error";
+    updateStatusText.textContent = describeUpdateError(error);
+    updateLink.hidden = true;
+  } finally {
+    checkUpdatesBtn.disabled = false;
+    checkUpdatesBtn.textContent = "بررسی آپدیت";
   }
 });
 
@@ -398,8 +577,6 @@ languagePicker.addEventListener("change", () => {
   const selected = languagePicker.value;
   saveLanguageSettings(() => chrome.storage.local.set({ dictationLanguage: selected }));
 });
-
-const toPersianDigits = value => String(value).replace(/\d/g, d => "۰۱۲۳۴۵۶۷۸۹"[d]);
 
 for (const [language, { label, file }] of Object.entries(languages)) {
   const row = document.createElement("div");

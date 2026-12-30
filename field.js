@@ -9,6 +9,8 @@
     /^\/(?:document|spreadsheets)\/(?:u\/\d+\/)?d\/[^/]+/.test(location.pathname);
   const doubleTapMs = 350;
   const clickMs = 300;
+  const resultWatchdogMs = 35000;
+  let resultWatchdog;
   let workspaceChild = false;
   let panelHost;
   let panel;
@@ -69,7 +71,12 @@
     notice.dataset.kind = kind;
     notice.hidden = false;
     refreshIcon();
-    if (!persistent) noticeTimer = setTimeout(() => { notice.hidden = true; }, 2800);
+    if (!persistent) {
+      noticeTimer = setTimeout(() => {
+        notice.hidden = true;
+        refreshIcon();
+      }, 2800);
+    }
   }
 
   function isTextField(element) {
@@ -81,9 +88,18 @@
   const defaults = {
     enabled: false, holdCode: mac ? "AltRight" : "ControlRight",
     holdLabel: mac ? "Option راست" : "Control راست", advanceAfterDictation: false,
+    showFieldIcon: true, disabledHosts: [],
     theme: "aurora",
   };
   const settings = { ...defaults };
+
+  function siteDisabled() {
+    const list = Array.isArray(settings.disabledHosts) ? settings.disabledHosts : [];
+    if (!list.length) return false;
+    const host = (workspaceChild ? "docs.google.com" : location.hostname).toLowerCase();
+    if (!host) return false;
+    return list.some(entry => typeof entry === "string" && entry.trim().toLowerCase().replace(/\.+$/, "") === host);
+  }
   // A latched hold keeps recording after the key or pointer is released.
   let hold;
   let pendingHold;
@@ -101,6 +117,7 @@
     lifetime.abort();
     clearTimeout(pendingHold?.timer);
     clearTimeout(noticeTimer);
+    clearTimeout(resultWatchdog);
     if (frameRequest !== undefined) cancelAnimationFrame(frameRequest);
     hold = null;
     pendingHold = null;
@@ -165,7 +182,7 @@
   }
 
   function press(source, latched = false) {
-    if (!extensionAvailable() || !settings.enabled || hold || target) return;
+    if (!extensionAvailable() || !settings.enabled || siteDisabled() || hold || target) return;
     if (workspaceChild) {
       hold = { key: "", source, relayed: true };
       void send("workspace-key", "", { action: "start" }).then(accepted => {
@@ -217,7 +234,13 @@
       clearTimeout(pendingHold.timer);
       pendingHold = null;
     }
-    if (!hold) return;
+    if (!hold) {
+      if (!target && iconState !== "idle") {
+        iconState = "idle";
+        refreshIcon();
+      }
+      return;
+    }
     const { key, relayed, latched } = hold;
     hold = null;
     stopTap = null;
@@ -228,6 +251,12 @@
     }
     iconState = "processing";
     refreshIcon();
+    clearTimeout(resultWatchdog);
+    resultWatchdog = setTimeout(() => {
+      if (target?.key === key) {
+        finishLocally(key, "پاسخی از موتور تبدیل گفتار دریافت نشد. دوباره تلاش کن.", "error");
+      }
+    }, resultWatchdogMs);
     void send(cancel ? "cancel" : "stop", key, { advance }).then(accepted => {
       if (!accepted && target?.key === key) finishLocally(key, "");
     }, () => finishLocally(key, ""));
@@ -235,6 +264,8 @@
 
   function finishLocally(key, message, kind = "info") {
     if (target?.key !== key) return;
+    clearTimeout(resultWatchdog);
+    resultWatchdog = undefined;
     if (hold?.key === key) hold = null;
     const { copyMode } = target;
     target = null;
@@ -270,7 +301,7 @@
   }
 
   window.addEventListener("keydown", event => {
-    if (!event.isTrusted || !extensionAvailable() || !settings.enabled) return;
+    if (!event.isTrusted || !extensionAvailable() || !settings.enabled || siteDisabled()) return;
     if (event.code !== settings.holdCode) {
       lastTap = -Infinity;
       stopTap = null;
@@ -325,7 +356,7 @@
     pendingHold = { source: modifier, timer };
   }, { capture: true, signal });
   window.addEventListener("keyup", event => {
-    if (!event.isTrusted || !extensionAvailable()) return;
+    if (!event.isTrusted || !extensionAvailable() || siteDisabled()) return;
     if (hold?.latched) {
       if (stopTap === event.code) release();
       return;
@@ -744,10 +775,21 @@
     frameRequest = requestAnimationFrame(() => {
       frameRequest = undefined;
       if (!extensionAvailable()) return;
+      const disabledHere = !settings.enabled || siteDisabled();
+      const activeSession = Boolean(target);
+      const noticeVisible = Boolean(notice && !notice.hidden);
+
+      if (disabledHere && !activeSession) {
+        iconFollowsField = false;
+        if (iconHost && !noticeVisible) iconHost.style.display = "none";
+        return;
+      }
+
       if (workspacePage || workspaceChild) {
-        if (settings.enabled && workspacePage) {
+        if (!disabledHere && workspacePage && (settings.showFieldIcon || activeSession || noticeVisible)) {
           if (!iconHost) makeIcon();
           iconHost.style.display = "block";
+          iconHost.style.left = iconHost.style.top = "";
           iconHost.style.bottom = "16px";
           iconHost.style.right = "16px";
           icon.dataset.state = iconState;
@@ -757,27 +799,38 @@
         }
         return;
       }
+
       const recording = target && (hold?.latched || target.copyMode);
+      const wantPinnedOnly = !settings.showFieldIcon;
+      if (wantPinnedOnly) {
+        iconFollowsField = false;
+        if (activeSession || noticeVisible) pinIcon();
+        else if (iconHost) iconHost.style.display = "none";
+        return;
+      }
+
       const element = recording ? target.element : editingTarget();
-      iconFollowsField = settings.enabled && canDictate(element);
+      iconFollowsField = !disabledHere && canDictate(element);
       const bounds = iconFollowsField && !(recording && (target.copyMode || !element.isConnected))
         ? element.getBoundingClientRect() : null;
-      if (!bounds || bounds.width < 40 || bounds.height < 20 || bounds.bottom < 0 ||
+      if (!bounds || bounds.width < 72 || bounds.height < 22 || bounds.bottom < 0 ||
           bounds.top >= innerHeight || bounds.right < 0 || bounds.left >= innerWidth) {
         // The stop button stays reachable for as long as the microphone is on.
-        if (recording) pinIcon();
+        if (activeSession || noticeVisible) pinIcon();
         else if (iconHost) iconHost.style.display = "none";
         return;
       }
       if (!iconHost) makeIcon();
       iconHost.style.right = iconHost.style.bottom = "";
       const rtl = getComputedStyle(element).direction === "rtl";
-      const preferredX = rtl ? bounds.left + 3 : bounds.right - 31;
+      const preferredX = rtl ? bounds.left + 4 : bounds.right - 32;
+      const multiline = (element instanceof HTMLTextAreaElement || element.isContentEditable) && bounds.height > 56;
+      const preferredY = multiline ? bounds.bottom - 34 : bounds.top + (bounds.height - 28) / 2;
       iconHost.style.left = `${Math.max(0, Math.min(preferredX, innerWidth - 28))}px`;
-      iconHost.style.top = `${Math.max(0, Math.min(bounds.top + (bounds.height - 28) / 2, innerHeight - 28))}px`;
+      iconHost.style.top = `${Math.max(0, Math.min(preferredY, innerHeight - 28))}px`;
       iconHost.style.display = "block";
-      notice.style.bottom = bounds.top < 37 ? "auto" : "";
-      notice.style.top = bounds.top < 37 ? "calc(100% + 6px)" : "";
+      notice.style.bottom = preferredY < 37 ? "auto" : "";
+      notice.style.top = preferredY < 37 ? "calc(100% + 6px)" : "";
       notice.style.right = preferredX < 200 ? "auto" : "";
       notice.style.left = preferredX < 200 ? "0" : "";
       icon.dataset.state = iconState;
@@ -828,7 +881,7 @@
       if (name in changes) settings[name] = changes[name].newValue ?? defaults[name];
     }
     if (changes.theme) applyTheme();
-    if (!settings.enabled) release(false, true);
+    if (!settings.enabled || siteDisabled()) release(false, true);
     if (changes.enabled || changes.disabledLanguages || changes.dictationLanguage || changes.modelRevision) {
       languageStale = true;
     }
@@ -1010,7 +1063,7 @@
     }
 
     const range = selection.getRangeAt(0).cloneRange();
-    if (!nativeEdit(replacement) && element.textContent === value) {
+    if (!nativeEdit(replacement) && normalizedEditorText(element.textContent) === previousText) {
       fallbackEditable(element, selection, range, replacement);
     }
     const expectedText = normalizedEditorText(expected);
@@ -1129,6 +1182,10 @@
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (!extensionAvailable() || message.to !== "page" || sender.id !== chrome.runtime.id) return;
     if (message.command === "workspace-key" && workspacePage) {
+      if (siteDisabled()) {
+        reply(false);
+        return;
+      }
       const source = `frame:${message.frameId}`;
       if (hold?.latched && ["start", "tap", "double-tap"].includes(message.action)) {
         release();
@@ -1159,7 +1216,7 @@
       : enqueue(session, () => handleMessage(message, session));
     void handled.then(reply, error => {
       if (!handleContextError(error)) console.warn("TalkType could not update a field:", error);
-      finishLocally(message.key, "درج متن در این فیلد انجام نشد.");
+      finishLocally(message.key, "درج متن در این فیلد انجام نشد.", "error");
       reply(false);
     });
     return true;

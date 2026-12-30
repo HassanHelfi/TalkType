@@ -15,7 +15,14 @@
   - **Continuous (Latched):** Click the floating mic button (or double-tap the default modifier key) to keep recording until clicked/pressed again. Press `Esc` to cancel.
 - **Studio multi-theme UI (5 handcrafted palettes, synced across popup & web pages):**
   - `Aurora` (شفق — luminous light default), `Sand` (سند — warm editorial light), `Sage` (یشمی — calm botanical light), `Obsidian` (ابسیدین — graphite dark), and `Plum` (مخملی — velvet twilight dark).
-- **100% offline assets:** Bundled local `Vazirmatn` variable font (`assets/fonts/Vazirmatn-Variable.ttf`), crisp vector icons, and local WebAssembly engine — internet is only used once to download language models.
+- **Control where the floating button appears:**
+  - Toggle **نمایش دکمه کنار فیلدها** (`showFieldIcon`) off to hide the button inside text fields while keeping keyboard shortcuts active (a tiny stop button pins cleanly to the corner only while recording).
+  - Toggle **غیرفعال در این سایت** (`disabledHosts`) to completely disable TalkType (UI and shortcuts) on any specific site.
+  - Multiline editors (`textarea` / `contenteditable`) align the button neatly at the bottom corner instead of over the middle line of text; narrow inputs (`< 72px`) skip the inline icon automatically.
+- **GitHub-based source, license & manual update check:**
+  - Upstream source and releases are tracked directly at [`HassanHelfi/TalkType`](https://github.com/HassanHelfi/TalkType).
+  - Click **بررسی آپدیت** in the popup to check GitHub Releases on demand (no automatic background network calls; falls back to `manifest.json` if no formal release exists).
+- **100% offline dictation:** Bundled local `Vazirmatn` variable font (`assets/fonts/Vazirmatn-Variable.ttf`), crisp vector icons, and local WebAssembly engine — internet is only used when you explicitly download a model or click **بررسی آپدیت**.
 - **Google Docs & Sheets support:** Live text renders inside a themed floating copy panel with one-click copy (no debugger permission or Google login required).
 - **Actionable error handling:** Clear, localized error banners and toasts for microphone permissions, missing/busy microphone devices, network/timeout/quota/integrity download failures, and field changes.
 - **Custom physical shortcut picker:** Bind any Latin letter (`A–Z`) with built-in protection against reserved, combination, and non-ASCII keys.
@@ -77,13 +84,15 @@ node --test tests/*.test.mjs
 | `popup.html` / `popup.css` / `popup.js` | Extension popup UI, 5 themes, status banners, key picker, model manager |
 | `key-rules.js` | Shortcut validation and platform defaults |
 | `deadline.js` | Promise timeout helper |
+| `updates.js` | Upstream GitHub repository/license metadata, manual update checker, version compare & host normalization |
 | `tests/` | Unit tests using `node:test` |
 
 ---
 
-## TinyASR & License
+## Source, Licensing & Updates
 
-- Engine: `assets/tinyasr.wasm` from [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr/tree/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0)
-- Build script: [web/build.sh](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/web/build.sh)
-- Models: downloaded once on demand from [TinyASR models](https://github.com/dkaraush/tinyasr/tree/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/models) with SHA-256 verification.
-- License: [GPLv3](third_party/TinyASR-LICENSE) · [Store distribution exception](third_party/TinyASR-LICENSE-EXCEPTION.md)
+- **TalkType repository & releases:** [HassanHelfi/TalkType](https://github.com/HassanHelfi/TalkType) · [Releases](https://github.com/HassanHelfi/TalkType/releases)
+- **Speech engine:** `assets/tinyasr.wasm` from [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr/tree/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0) · [build script](https://github.com/dkaraush/tinyasr/blob/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/web/build.sh)
+- **Models:** downloaded once on demand from [TinyASR models](https://github.com/dkaraush/tinyasr/tree/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/models) with SHA-256 verification.
+- **TinyASR license:** [GPLv3](https://github.com/dkaraush/tinyasr/blob/main/LICENSE) · [Store distribution exception](https://github.com/dkaraush/tinyasr/blob/main/LICENSE-EXCEPTION.md)
+- **Note:** Upstream `HassanHelfi/TalkType` currently defines licensing directly in its GitHub repository; update checks always point to `https://github.com/HassanHelfi/TalkType/releases`.

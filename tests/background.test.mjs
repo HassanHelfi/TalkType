@@ -243,3 +243,21 @@ test("start aborts if extension is disabled or tab becomes inactive during offsc
     globalThis.chrome.tabs.get = origTabsGet;
   }
 });
+
+test("start refuses to begin dictation on a host listed in disabledHosts", async () => {
+  audioMessages.length = 0;
+  storageData.enabled = true;
+  storageData.disabledHosts = ["blocked.example"];
+  audioHandler = async msg => (msg.command === "state" ? null : true);
+
+  try {
+    const result = await sendBg(
+      { to: "background", command: "start", key: "k-blocked" },
+      { id: "test-id", documentId: "doc-b", tab: { id: 9, windowId: 1, active: true, url: "https://blocked.example/page" } },
+    );
+    assert.equal(result, false);
+    assert.equal(audioMessages.some(m => m.command === "start" && m.target?.key === "k-blocked"), false);
+  } finally {
+    delete storageData.disabledHosts;
+  }
+});
