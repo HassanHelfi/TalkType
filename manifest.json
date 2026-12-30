@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "TalkType",
   "description": "دیکتهٔ فارسی زنده و آفلاین با یک کلید یا کلیک.",
-  "version": "0.8.1",
+  "version": "0.8.3",
   "minimum_chrome_version": "119",
   "permissions": [
     "scripting",

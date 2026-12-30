@@ -293,7 +293,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message.command === "workspace-context" || message.command === "workspace-key") {
     const url = sender.tab?.url;
     const valid = sender.frameId > 0 &&
-      /^https:\/\/docs\.google\.com\/(?:document|spreadsheets)\/(?:u\/\d+\/)?d\/[^/]+/.test(url ?? "");
+      /^https:\/\/docs\.google\.com\/(?:document|spreadsheets|presentation|drawings)\/(?:u\/\d+\/)?d\/[^/]+/.test(url ?? "");
     if (message.command === "workspace-context" || !valid || !sender.tab.active ||
         !["start", "stop", "cancel", "tap", "double-tap", "escape"].includes(message.action)) {
       reply(valid && message.command === "workspace-context");
